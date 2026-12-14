@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Neha</title>
+<style>
+  :root { --glow: #ffc46b; --glow2: #ff7eb6; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05030d; color: #fff;
+    font-family: system-ui, -apple-system, "Noto Sans", "Noto Sans Devanagari", sans-serif; touch-action: none; }
+  body { background:
+      radial-gradient(120% 80% at 50% 38%, color-mix(in srgb, var(--glow) 22%, transparent) 0%, transparent 60%),
+      linear-gradient(180deg, #05030d 0%, #120a26 55%, #05030d 100%);
+    transition: background 0.8s; }
+  canvas#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #vignette { position: fixed; inset: 0; pointer-events: none;
+    box-shadow: inset 0 0 120px 20px color-mix(in srgb, var(--glow) 38%, transparent);
+    transition: box-shadow 0.8s; opacity: .65; }
+  #chip { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 18px); left: 16px; padding: 7px 14px;
+    border-radius: 999px; font-size: 13px; letter-spacing: .06em; font-weight: 600;
+    background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.22);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    box-shadow: 0 0 18px color-mix(in srgb, var(--glow) 55%, transparent); transition: box-shadow .8s; }
+  #caption { position: fixed; left: 14px; right: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 108px);
+    min-height: 0; max-height: 34vh; overflow: hidden; padding: 0; border-radius: 20px; font-size: 17px; line-height: 1.45;
+    text-align: center; opacity: 0; transform: translateY(8px); transition: opacity .35s, transform .35s;
+    background: rgba(12,8,28,.55); border: 1px solid rgba(255,255,255,.16);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+  #caption.show { opacity: 1; transform: none; padding: 12px 16px; }
+  #caption .who { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; opacity: .6; margin-bottom: 3px; }
+  #caption.user { color: #cfe3ff; }
+  #caption.neha { color: #fff; border-color: color-mix(in srgb, var(--glow) 60%, transparent); }
+  #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;
+    gap: 12px; font-size: 14px; opacity: .9; pointer-events: none; transition: opacity .6s; }
+  #loading.hide { opacity: 0; }
+  #bar { width: 160px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.15); overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--glow2), var(--glow)); }
+  #err { position: fixed; left: 16px; right: 16px; top: 40%; text-align: center; font-size: 14px; color: #ffb3b3; display: none; }
+</style>
+
+<!-- Classic script: gives Kotlin a safe NehaUI immediately; calls made before the 3D module is ready are replayed. -->
+<script>
+  window.NehaUI = { _q: [] };
+  ['configure', 'setEmotion', 'setState', 'setAmp', 'setCaption'].forEach(function (n) {
+    window.NehaUI[n] = function () { window.NehaUI._q.push([n, Array.prototype.slice.call(arguments)]); };
+  });
+  window.addEventListener('error', function (e) {
+    var el = document.getElementById('err');
+    if (el) { el.style.display = 'block'; el.textContent = '3D load error: ' + (e.message || e) +
+      ' — run scripts/fetch-assets.sh (three.js files missing?)'; }
+  });
+</script>
+
+<script type="importmap">
+{ "imports": { "three": "./three/build/three.module.js", "three/addons/": "./three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vignette"></div>
+<div id="chip">😊 HAPPY</div>
+<div id="caption"></div>
+<div id="loading"><div id="loadtxt">Neha आ रही है…</div><div id="bar"><i></i></div></div>
+<div id="err"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ====================================================================
+ *  Tunables for the bundled character.glb (a static chibi mesh with NO
+ *  skeleton, NO morph targets and NO animation clips). Face positions are
+ *  in the model's own raw units (model height = 1, it faces +X).
+ *  Models that DO carry morph targets / clips use those automatically.
+ * ==================================================================== */
+const DEFAULT_FACE = { eyeX: 0.075, eyeY: 0.72, mouthY: 0.655, headCY: 0.78, headR: 0.205, mouthW: 0.024 };
+const MOUTH_OVERLAY = true;        // draw a small animated mouth when the model has no jaw morph target
+const WORLD_HEIGHT = 1.7;          // model is scaled to this height
+
+/* ---------------- emotion table ---------------- */
+const EMO = {
+  HAPPY:  { ring: 0xffc46b, rim: 0xff6fae, css: '#ffc46b', css2: '#ff7eb6', label: '😊 HAPPY',
+            pitch: 0.00, away: 0.00, roll: 0.03, bounce: 0.030, bounceHz: 2.2, droop: 0.00, tremble: 0.000, sobHz: 0, tears: 0,
+            morph: { smile: .85, frown: 0, browUp: .25, browDown: 0, blink: 0, squint: .2 } },
+  SAD:    { ring: 0x2f5bff, rim: 0x3a6bff, css: '#3a6bff', css2: '#5a3aff', label: '😢 SAD',
+            pitch: 0.20, away: 0.28, roll: -0.05, bounce: 0.004, bounceHz: 0.6, droop: -0.035, tremble: 0.000, sobHz: 0, tears: 1.2,
+            morph: { smile: 0, frown: .75, browUp: .7, browDown: 0, blink: .3, squint: 0 } },
+  CRYING: { ring: 0x2447d6, rim: 0x2f5bff, css: '#2447d6', css2: '#3a6bff', label: '😭 CRYING',
+            pitch: 0.24, away: 0.18, roll: 0.00, bounce: 0.000, bounceHz: 0.0, droop: -0.045, tremble: 0.010, sobHz: 5.5, tears: 9,
+            morph: { smile: 0, frown: 1, browUp: .95, browDown: 0, blink: .55, squint: .4 } },
+  ANGRY:  { ring: 0xff3b2f, rim: 0xff5a1f, css: '#ff4a2a', css2: '#ff8a1f', label: '😠 ANGRY',
+            pitch: 0.07, away: -0.50, roll: 0.04, bounce: 0.000, bounceHz: 0.0, droop: 0.00, tremble: 0.007, sobHz: 0, tears: 0,
+            morph: { smile: 0, frown: .45, browUp: 0, browDown: 1, blink: 0, squint: .5 } },
+  SHY:    { ring: 0xff8fc8, rim: 0xff9fd0, css: '#ff8fc8', css2: '#ffc46b', label: '🥰 SHY',
+            pitch: 0.11, away: 0.22, roll: 0.13, bounce: 0.012, bounceHz: 1.1, droop: -0.01, tremble: 0.000, sobHz: 0, tears: 0,
+            morph: { smile: .45, frown: 0, browUp: .3, browDown: 0, blink: .2, squint: .2 } },
+};
+
+/* ---------------- state ---------------- */
+const cfg = { model: '', fallback: '', fps: 30, yaw: 270, isDefault: true };
+const st = { emotion: 'HAPPY', state: 'idle', amp: 0, ampT: 0, ampSmooth: 0 };
+const $ = id => document.getElementById(id);
+
+/* ---------------- renderer / scene ---------------- */
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.setClearColor(0x000000, 0);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+
+const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 50);
+const CAM_TARGET = new THREE.Vector3(0, 1.0, 0);
+camera.position.set(0, 1.25, 4.0);
+
+const controls = new OrbitControls(camera, canvas);
+controls.target.copy(CAM_TARGET);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.enablePan = false;
+controls.minDistance = 2.2;
+controls.maxDistance = 6.0;
+controls.minPolarAngle = Math.PI * 0.30;
+controls.maxPolarAngle = Math.PI * 0.62;
+controls.minAzimuthAngle = -Math.PI * 0.45;
+controls.maxAzimuthAngle = Math.PI * 0.45;
+controls.rotateSpeed = 0.7;
+controls.update();
+
+/* studio lighting */
+scene.add(new THREE.HemisphereLight(0xcfdcff, 0x2a1a3a, 0.55));
+const key = new THREE.DirectionalLight(0xffffff, 2.3); key.position.set(2.4, 3.2, 3.4); scene.add(key);
+const fill = new THREE.DirectionalLight(0xbfd0ff, 0.7); fill.position.set(-3, 1.5, 2.5); scene.add(fill);
+const rimL = new THREE.DirectionalLight(0xff6fae, 3.2); rimL.position.set(-3, 2.6, -2.6); scene.add(rimL);
+const rimR = new THREE.DirectionalLight(0xffc46b, 2.0); rimR.position.set(3, 2.2, -2.8); scene.add(rimR);
+
+/* glow ring + soft halo behind the character */
+function radialTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'); const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+}
+const ringMat = new THREE.MeshBasicMaterial({ color: EMO.HAPPY.ring, transparent: true, opacity: 0.95, toneMapped: false });
+const ring = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.022, 16, 160), ringMat);
+ring.position.set(0, 1.0, -0.75); scene.add(ring);
+const ring2Mat = new THREE.MeshBasicMaterial({ color: EMO.HAPPY.ring, transparent: true, opacity: 0.35, toneMapped: false });
+const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.36, 0.008, 8, 160), ring2Mat);
+ring2.position.copy(ring.position); scene.add(ring2);
+const haloMat = new THREE.SpriteMaterial({ map: radialTexture(), color: EMO.HAPPY.ring, transparent: true, opacity: 0.45,
+  blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+const halo = new THREE.Sprite(haloMat); halo.scale.set(4.2, 4.2, 1); halo.position.set(0, 1.0, -0.9); scene.add(halo);
+
+/* floating particles */
+const PN = 160;
+const pPos = new Float32Array(PN * 3), pSpd = new Float32Array(PN);
+for (let i = 0; i < PN; i++) {
+  pPos[i * 3] = (Math.random() - 0.5) * 7; pPos[i * 3 + 1] = Math.random() * 4 - 0.3; pPos[i * 3 + 2] = -1.5 - Math.random() * 3;
+  pSpd[i] = 0.05 + Math.random() * 0.18;
+}
+const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+const pMat = new THREE.PointsMaterial({ size: 0.045, map: radialTexture(), transparent: true, opacity: 0.75, depthWrite: false,
+  blending: THREE.AdditiveBlending, color: 0xffd6ec, toneMapped: false, sizeAttenuation: true });
+scene.add(new THREE.Points(pGeo, pMat));
+const particles = pGeo.getAttribute('position');
+
+/* ---------------- character rig ---------------- */
+// rig  = pose (bounce, lean, turn) about the waist pivot
+//  holder = cancels the pivot offset
+//   fit   = uniform scale + facing yaw
+//    model (+ faceGroup with tears / mouth, in raw model units)
+const PIVOT_Y = 0.6;
+const rig = new THREE.Group(); rig.position.y = PIVOT_Y; scene.add(rig);
+const holder = new THREE.Group(); holder.position.y = -PIVOT_Y; rig.add(holder);
+const fit = new THREE.Group(); holder.add(fit);
+
+let model = null, mixer = null, actions = {}, activeAction = null, hasClips = false;
+let morphMeshes = [], faceGroup = null, face = { ...DEFAULT_FACE }, mouthMesh = null, hasJawMorph = false;
+let tearSprites = [], tearTex = null, tearTimer = 0, tearSide = 0;
+let loadedUrl = '', baseScale = 1;
+
+const loader = new GLTFLoader();
+
+function disposeModel() {
+  if (!model) return;
+  fit.remove(model);
+  model.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) {
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      ms.forEach(m => { for (const k in m) { const v = m[k]; if (v && v.isTexture) v.dispose(); } m.dispose(); });
+    }
+  });
+  model = null; mixer = null; actions = {}; activeAction = null; hasClips = false;
+  morphMeshes = []; faceGroup = null; mouthMesh = null; tearSprites = []; hasJawMorph = false;
+}
+
+function loadModel(url, isFallback) {
+  loadedUrl = url;
+  $('loading').classList.remove('hide');
+  $('loadtxt').textContent = 'Neha आ रही है…';
+  loader.load(url, gltf => {
+    disposeModel();
+    model = gltf.scene;
+    model.traverse(o => {
+      if (o.isMesh) {
+        o.frustumCulled = false;
+        if (o.material && o.material.map) o.material.map.anisotropy = 4;
+        if (o.morphTargetDictionary && o.morphTargetInfluences) morphMeshes.push(o);
+      }
+    });
+    // normalise: feet on y=0, centred, WORLD_HEIGHT tall
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
+    model.position.set(-ctr.x, -box.min.y, -ctr.z);
+    baseScale = WORLD_HEIGHT / Math.max(size.y, 1e-4);
+    fit.scale.setScalar(baseScale);
+    applyYaw();
+    fit.add(model);
+
+    // face anchors for tears / mouth
+    if (cfg.isDefault) {
+      face = { ...DEFAULT_FACE };
+    } else {
+      const H = size.y, r = Math.min(size.x, size.z) * 0.32;
+      face = { eyeX: 0.07 * H, eyeY: 0.87 * H, mouthY: 0.80 * H, headCY: 0.89 * H, headR: Math.max(r, 0.1 * H), mouthW: 0.022 * H };
+    }
+    faceGroup = new THREE.Group();
+    faceGroup.userData.H = size.y;
+    model.add(faceGroup);
+    buildFaceFx();
+    syncFaceYaw();
+
+    // clips
+    if (gltf.animations && gltf.animations.length) {
+      mixer = new THREE.AnimationMixer(model);
+      gltf.animations.forEach(clip => { actions[clip.name.toLowerCase()] = mixer.clipAction(clip); });
+      hasClips = true;
+    }
+    hasJawMorph = !!findMorph(JAW);
+    $('loading').classList.add('hide');
+  }, ev => {
+    if (ev.total) $('bar').firstElementChild.style.width = Math.round(100 * ev.loaded / ev.total) + '%';
+    else $('bar').firstElementChild.style.width = Math.min(95, Math.round(ev.loaded / 250000)) + '%';
+  }, err => {
+    console.log('model load failed: ' + url + ' ' + err);
+    if (!isFallback && cfg.fallback && url !== cfg.fallback) {
+      cfg.isDefault = true; loadModel(cfg.fallback, true);
+    } else {
+      $('loadtxt').textContent = '3D मॉडल लोड नहीं हो पाया';
+    }
+  });
+}
+
+function applyYaw() { fit.rotation.y = THREE.MathUtils.degToRad(cfg.yaw); syncFaceYaw(); }
+// Keep the face group pointing at the camera whatever yaw the user picked.
+function syncFaceYaw() { if (faceGroup) faceGroup.rotation.y = -fit.rotation.y; }
+
+/* ---------------- tears + mouth overlay ---------------- */
+function tearTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 96;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 60, 4, 32, 60, 30);
+  gr.addColorStop(0, 'rgba(235,248,255,1)'); gr.addColorStop(0.6, 'rgba(150,205,255,0.95)'); gr.addColorStop(1, 'rgba(110,170,255,0)');
+  g.fillStyle = gr;
+  g.beginPath(); g.moveTo(32, 6); g.bezierCurveTo(52, 38, 58, 52, 58, 62); g.arc(32, 62, 26, 0, Math.PI, false);
+  g.bezierCurveTo(6, 52, 12, 38, 32, 6); g.fill();
+  return new THREE.CanvasTexture(c);
+}
+
+function buildFaceFx() {
+  if (!tearTex) tearTex = tearTexture();
+  const H = faceGroup.userData.H;
+  const unit = cfg.isDefault || H <= 0 ? 1 : H;   // default model is already ~1 tall
+  const sz = 0.020 * unit;
+  for (let i = 0; i < 28; i++) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tearTex, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+    sp.scale.set(sz, sz * 1.5, 1); sp.visible = false; sp.userData = { t: 1, life: 1, side: 1, vy: 0 };
+    faceGroup.add(sp); tearSprites.push(sp);
+  }
+  if (MOUTH_OVERLAY && !findMorph(JAW)) {
+    mouthMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 24),
+      new THREE.MeshBasicMaterial({ color: 0x4a0f1c, transparent: true, opacity: 0, toneMapped: false, depthWrite: false }));
+    mouthMesh.position.set(0, face.mouthY, surfaceZ(0, face.mouthY) + 0.006 * unit);
+    mouthMesh.rotation.x = 0.22;
+    mouthMesh.scale.set(face.mouthW, 0.001, 1);
+    faceGroup.add(mouthMesh);
+  }
+}
+
+/** z of the face surface (sphere approximation of the head) at local (x, y). */
+function surfaceZ(x, y) {
+  const dy = (y - face.headCY) * 0.9, r2 = face.headR * face.headR - dy * dy - x * x;
+  return Math.sqrt(Math.max(r2, 0)) - 0.004;
+}
+
+function spawnTear(sideSign, big) {
+  const sp = tearSprites.find(t => !t.visible);
+  if (!sp) return;
+  const unit = cfg.isDefault ? 1 : faceGroup.userData.H;
+  const x = sideSign * face.eyeX * (0.95 + Math.random() * 0.1);
+  sp.userData = { t: 0, life: big ? 1.5 : 1.1 + Math.random() * 0.5, x, y0: face.eyeY - 0.012 * unit, vy: 0.02 * unit, g: 0.55 * unit, unit };
+  sp.position.set(x, sp.userData.y0, surfaceZ(x, sp.userData.y0) + 0.008 * unit);
+  sp.visible = true; sp.material.opacity = 0.95;
+}
+
+function updateTears(dt, e, now) {
+  if (!tearSprites.length) return;
+  const rate = e.tears;
+  if (rate > 0) {
+    tearTimer += dt * rate;
+    while (tearTimer >= 1) { tearTimer -= 1; tearSide = -tearSide || 1; spawnTear(tearSide, rate > 5); if (rate > 5) spawnTear(-tearSide, false); }
+  }
+  for (const sp of tearSprites) {
+    if (!sp.visible) continue;
+    const u = sp.userData; u.t += dt;
+    u.vy += u.g * dt;
+    const y = sp.position.y - u.vy * dt;
+    sp.position.y = y;
+    sp.position.z = surfaceZ(u.x, y) + 0.008 * u.unit;
+    sp.material.opacity = Math.max(0, 0.95 * (1 - Math.pow(u.t / u.life, 2)));
+    if (u.t >= u.life || y < face.mouthY - 0.12 * u.unit) { sp.visible = false; sp.material.opacity = 0; }
+  }
+}
+
+/* ---------------- morph targets (models that have them) ---------------- */
+const JAW = ['jawopen', 'mouthopen', 'viseme_aa', 'aa', 'a', 'mouth_open', 'open'];
+const MORPH_MAP = {
+  smile: ['mouthsmile', 'smile', 'happy', 'mouthsmileleft', 'mouthsmileright', 'mouth_smile'],
+  frown: ['mouthfrown', 'frown', 'sad', 'mouthfrownleft', 'mouthfrownright', 'mouth_sad'],
+  browUp: ['browinnerup', 'browup', 'brow_up', 'browouterupleft', 'browouterupright'],
+  browDown: ['browdownleft', 'browdownright', 'browdown', 'angry', 'brow_down'],
+  blink: ['eyeblinkleft', 'eyeblinkright', 'blink', 'eyesclosed', 'eyes_closed', 'eyeblink'],
+  squint: ['eyesquintleft', 'eyesquintright', 'eyesquint', 'squint'],
+};
+function findMorphAll(names) {
+  const out = [];
+  for (const m of morphMeshes) {
+    const d = m.morphTargetDictionary;
+    for (const k in d) if (names.includes(k.toLowerCase())) out.push([m, d[k]]);
+  }
+  return out;
+}
+function findMorph(names) { return findMorphAll(names)[0]; }
+function setMorph(names, v, rate) {
+  for (const [m, idx] of findMorphAll(names)) {
+    const cur = m.morphTargetInfluences[idx];
+    m.morphTargetInfluences[idx] = cur + (v - cur) * rate;
+  }
+}
+
+/* ---------------- animation clips ---------------- */
+function pickClip() {
+  const e = st.emotion, s = st.state;
+  const find = re => Object.keys(actions).find(k => re.test(k));
+  if (e === 'ANGRY' && find(/angry|mad/)) return find(/angry|mad/);
+  if ((e === 'SAD' || e === 'CRYING') && find(/sad|cry/)) return find(/sad|cry/);
+  if (s === 'talking' && find(/talk|speak/)) return find(/talk|speak/);
+  if (s === 'listening' && find(/listen/)) return find(/listen/);
+  return find(/idle|stand|breath/) || Object.keys(actions)[0];
+}
+function updateClip() {
+  if (!hasClips) return;
+  const name = pickClip(); if (!name) return;
+  const next = actions[name];
+  if (next === activeAction) return;
+  next.reset().fadeIn(0.35).play();
+  if (activeAction) activeAction.fadeOut(0.35);
+  activeAction = next;
+}
+
+/* ---------------- pose + loop ---------------- */
+const pose = { pitch: 0, away: 0, roll: 0, droop: 0, ring: new THREE.Color(EMO.HAPPY.ring), rim: new THREE.Color(EMO.HAPPY.rim), sc: 1 };
+const clock = new THREE.Clock();
+let lastDraw = 0, blinkAt = 2, blinkV = 0;
+const tmpC = new THREE.Color();
+
+function frame(nowMs) {
+  requestAnimationFrame(frame);
+  if (document.hidden) return;
+  const interval = 1000 / (cfg.fps >= 60 ? 60 : 30);
+  if (nowMs - lastDraw < interval - 2) return;
+  lastDraw = nowMs;
+
+  const dt = Math.min(clock.getDelta(), 0.1);
+  const t = clock.elapsedTime;
+  const e = EMO[st.emotion] || EMO.HAPPY;
+  const k = 1 - Math.exp(-dt * 4.5);                       // smoothing
+  const proc = hasClips ? 0.35 : 1;                       // less procedural motion when clips drive the body
+
+  // lip-sync amplitude: real audio level, or a speech-like wobble while the offline TTS talks
+  let a = st.amp;
+  if (st.state === 'talking' && nowMs - st.ampT > 220) {
+    a = Math.max(0, 0.34 + 0.30 * Math.sin(t * 13.0) * Math.sin(t * 5.1 + 1.3) + 0.12 * Math.sin(t * 23));
+  } else if (nowMs - st.ampT > 400) a = 0;
+  st.ampSmooth += (a - st.ampSmooth) * (1 - Math.exp(-dt * 22));
+  const amp = st.ampSmooth;
+
+  // body pose targets
+  const breath = Math.sin(t * 1.7) * 0.5 + 0.5;
+  const bounce = e.bounceHz ? Math.abs(Math.sin(t * e.bounceHz * Math.PI)) * e.bounce : e.bounce * breath;
+  let nod = 0;
+  if (st.state === 'talking') nod = Math.sin(t * 3.1) * 0.04 * (0.4 + amp);
+  else if (st.state === 'listening') nod = Math.sin(t * 1.4) * 0.025;
+  const sob = e.sobHz ? Math.sin(t * e.sobHz * Math.PI * 2) * 0.018 : 0;
+  const tremble = e.tremble ? Math.sin(t * 61) * e.tremble : 0;
+
+  pose.pitch += ((e.pitch + nod + sob) * proc - pose.pitch) * k;
+  pose.away += (e.away * proc - pose.away) * k;
+  pose.roll += ((e.roll + Math.sin(t * 0.9) * 0.015) * proc - pose.roll) * k;
+  pose.droop += (e.droop * proc - pose.droop) * k;
+  rig.rotation.set(pose.pitch, pose.away + tremble * 2, pose.roll, 'YXZ');
+  rig.position.y = PIVOT_Y + pose.droop + bounce * proc + sob * 0.5;
+  rig.position.x = tremble;
+
+  // squash & stretch: talking + breathing (the "jaw" for models without a face rig)
+  const sy = 1 + breath * 0.006 + amp * 0.018, sx = 1 - amp * 0.007 - breath * 0.003;
+  fit.scale.set(baseScale * sx, baseScale * sy, baseScale * sx);
+
+  // morph-target models
+  if (morphMeshes.length) {
+    const mt = e.morph, r = 1 - Math.exp(-dt * 8);
+    setMorph(MORPH_MAP.smile, mt.smile, r);
+    setMorph(MORPH_MAP.frown, mt.frown, r);
+    setMorph(MORPH_MAP.browUp, mt.browUp, r);
+    setMorph(MORPH_MAP.browDown, mt.browDown, r);
+    setMorph(MORPH_MAP.squint, mt.squint, r);
+    blinkAt -= dt; if (blinkAt < 0) { blinkV = 1; blinkAt = 2 + Math.random() * 3.5; }
+    blinkV = Math.max(0, blinkV - dt * 9);
+    setMorph(MORPH_MAP.blink, Math.min(1, mt.blink + blinkV), Math.min(1, r * 2.5));
+    if (hasJawMorph) setMorph(JAW, Math.min(1, amp * 1.25), Math.min(1, r * 3));
+  }
+
+  // overlay mouth (static models)
+  if (mouthMesh) {
+    const open = Math.min(1, amp * 1.3);
+    const sadMouth = (st.emotion === 'SAD' || st.emotion === 'CRYING') ? 0.8 : 1;
+    mouthMesh.material.opacity += ((open > 0.06 ? 0.92 : 0) - mouthMesh.material.opacity) * Math.min(1, dt * 20);
+    mouthMesh.scale.y = Math.max(0.0008, face.mouthW * 0.95 * open * sadMouth);
+    mouthMesh.scale.x = face.mouthW * (0.8 + 0.25 * open);
+  }
+
+  updateTears(dt, e, nowMs);
+  if (mixer) { updateClip(); mixer.update(dt); }
+
+  // colours: ring, halo, rim light follow the emotion
+  tmpC.setHex(e.ring); pose.ring.lerp(tmpC, k * 0.8);
+  tmpC.setHex(e.rim); pose.rim.lerp(tmpC, k * 0.8);
+  ringMat.color.copy(pose.ring); ring2Mat.color.copy(pose.ring); haloMat.color.copy(pose.ring);
+  rimL.color.copy(pose.rim);
+  const pulse = 1 + 0.025 * Math.sin(t * 2.2) + amp * 0.07 + (st.state === 'listening' ? 0.02 * Math.sin(t * 5) : 0);
+  ring.scale.setScalar(pulse); ring2.scale.setScalar(1 + (pulse - 1) * 0.6);
+  ring.rotation.z = t * 0.12; ring2.rotation.z = -t * 0.08;
+  haloMat.opacity = 0.35 + 0.15 * Math.sin(t * 1.3) + amp * 0.25;
+
+  // particles drift upward (slower when sad)
+  const sp = (st.emotion === 'SAD' || st.emotion === 'CRYING') ? 0.5 : 1;
+  for (let i = 0; i < PN; i++) {
+    let y = particles.getY(i) + pSpd[i] * dt * sp; if (y > 3.9) y = -0.3;
+    particles.setY(i, y); particles.setX(i, particles.getX(i) + Math.sin(t * 0.4 + i) * 0.0008);
+  }
+  particles.needsUpdate = true;
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+/* ---------------- resize ---------------- */
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  // keep the whole figure in frame on narrow portrait screens
+  camera.fov = w / h < 0.6 ? 40 : 34;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* ---------------- DOM bits: chip + captions ---------------- */
+function applyEmotionUI(name) {
+  const e = EMO[name]; if (!e) return;
+  $('chip').textContent = e.label;
+  document.documentElement.style.setProperty('--glow', e.css);
+  document.documentElement.style.setProperty('--glow2', e.css2);
+}
+let capTimer = 0;
+function setCaption(text, who) {
+  const el = $('caption');
+  clearTimeout(capTimer);
+  if (!text) { el.classList.remove('show'); return; }
+  el.className = 'show ' + (who === 'user' ? 'user' : 'neha');
+  el.textContent = '';
+  const w = document.createElement('span'); w.className = 'who'; w.textContent = who === 'user' ? 'आप' : 'Neha';
+  const body = document.createElement('span'); body.textContent = text;
+  el.appendChild(w); el.appendChild(body);
+  el.scrollTop = el.scrollHeight;
+  capTimer = setTimeout(() => el.classList.remove('show'), 9000);
+}
+
+/* ---------------- public API for Kotlin ---------------- */
+const api = {
+  configure(c) {
+    if (typeof c.fps === 'number') cfg.fps = c.fps;
+    if (typeof c.yaw === 'number') { cfg.yaw = c.yaw; applyYaw(); }
+    if (c.fallback) cfg.fallback = c.fallback;
+    if (typeof c.isDefault === 'boolean') cfg.isDefault = c.isDefault;
+    if (c.model && c.model !== loadedUrl) { cfg.model = c.model; loadModel(c.model, false); }
+  },
+  setEmotion(name) { name = String(name).toUpperCase(); if (EMO[name]) { st.emotion = name; applyEmotionUI(name); } },
+  setState(s) { st.state = s; },
+  setAmp(a) { st.amp = Math.max(0, Math.min(1, +a || 0)); st.ampT = performance.now(); },
+  setCaption,
+};
+const queued = window.NehaUI._q;
+window.NehaUI = api;
+queued.forEach(([n, args]) => { try { api[n](...args); } catch (e) { console.log('replay ' + n + ': ' + e); } });
+
+applyEmotionUI('HAPPY');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

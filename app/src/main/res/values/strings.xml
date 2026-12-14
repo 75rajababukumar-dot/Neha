@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Neha</string>
+    <string name="settings_title">Neha सेटिंग्स</string>
+    <string name="accessibility_description">Neha को ऐप खोलने, स्क्रीन पर क्लिक/स्क्रॉल करने, स्क्रीन का टेक्स्ट पढ़ने और आपके कहने पर फोन अनलॉक करने की अनुमति देता है।</string>
+    <string name="notif_channel_wake">Neha वेक-वर्ड</string>
+    <string name="notif_channel_alert">Neha अलर्ट</string>
+</resources>

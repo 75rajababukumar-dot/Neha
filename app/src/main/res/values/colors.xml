@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="neha_bg">#05030D</color>
+    <color name="neha_surface">#140A2A</color>
+    <color name="neha_accent">#FF7EB6</color>
+    <color name="neha_gold">#FFC46B</color>
+    <color name="launcher_bg">#1A0B33</color>
+</resources>

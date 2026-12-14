@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Neha" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/neha_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/neha_bg</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:colorAccent">@color/neha_accent</item>
+        <item name="colorAccent">@color/neha_accent</item>
+        <item name="colorPrimary">@color/neha_surface</item>
+        <item name="colorPrimaryDark">@color/neha_bg</item>
+    </style>
+</resources>

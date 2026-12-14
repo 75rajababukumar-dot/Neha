@@ -1,0 +1,58 @@
+name: Build Neha APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+
+      - name: Cache downloaded assets (Vosk model + three.js)
+        id: assets-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/assets/model-hi
+            app/src/main/assets/three
+          key: neha-assets-${{ hashFiles('scripts/fetch-assets.sh') }}
+
+      - name: Download three.js + Vosk Hindi model
+        if: steps.assets-cache.outputs.cache-hit != 'true'
+        run: bash scripts/fetch-assets.sh
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Neha-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

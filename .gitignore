@@ -1,0 +1,14 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Downloaded at build time by scripts/fetch-assets.sh (keeps the repo small)
+/app/src/main/assets/three/
+/app/src/main/assets/model-hi/
