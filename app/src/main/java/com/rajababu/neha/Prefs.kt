@@ -23,6 +23,8 @@ data class NehaSettings(
     /** Model facing rotation in degrees. 270 (= -90) is what the bundled character.glb needs. */
     var yaw: Int = Prefs.DEFAULT_MODEL_YAW,
     var wakeEnabled: Boolean = true,
+    /** false = understand commands with the bundled Vosk Hindi model (no Google pack needed). */
+    var useGoogleStt: Boolean = false,
 )
 
 /** All settings live in EncryptedSharedPreferences (AES-256), falling back to plain prefs only if the Keystore fails. */
@@ -88,6 +90,7 @@ object Prefs {
             fps = p.getInt("fps", 30),
             yaw = p.getInt("yaw", DEFAULT_MODEL_YAW),
             wakeEnabled = p.getBoolean("wake_enabled", true),
+            useGoogleStt = p.getBoolean("use_google_stt", false),
         )
     }
 
@@ -108,6 +111,7 @@ object Prefs {
             .putInt("fps", s.fps)
             .putInt("yaw", s.yaw)
             .putBoolean("wake_enabled", s.wakeEnabled)
+            .putBoolean("use_google_stt", s.useGoogleStt)
             .apply()
     }
 }

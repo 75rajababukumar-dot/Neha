@@ -22,8 +22,6 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
-import java.io.File
-import java.io.FileOutputStream
 
 /**
  * START_STICKY foreground service that keeps an offline Vosk keyword spotter running and
@@ -43,7 +41,6 @@ class WakeWordService : Service() {
         private const val CHANNEL_ALERT = "neha_alert"
         private const val NOTIF_ID = 1001
         private const val ALERT_ID = 1002
-        private const val MODEL_DIR = "model-hi"
         private const val TAG = "NehaWake"
 
         @Volatile
@@ -73,7 +70,6 @@ class WakeWordService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private var model: Model? = null
     private var speech: SpeechService? = null
     private var loading = false
     private var userPaused = false
@@ -123,11 +119,6 @@ class WakeWordService : Service() {
         running = false
         main.removeCallbacksAndMessages(null)
         stopListening()
-        try {
-            model?.close()
-        } catch (_: Exception) {
-        }
-        model = null
         super.onDestroy()
     }
 
@@ -153,7 +144,7 @@ class WakeWordService : Service() {
         loading = true
         Thread({
             val m = try {
-                model ?: Model(prepareModel().absolutePath).also { model = it }
+                VoskModelHolder.get(applicationContext)
             } catch (e: Throwable) {
                 Log.e(TAG, "model load failed", e)
                 null
@@ -262,31 +253,6 @@ class WakeWordService : Service() {
         try {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(ALERT_ID, n)
         } catch (_: Exception) {
-        }
-    }
-
-    // ------------------------------------------------------------------ model assets
-
-    /** Copies the bundled Vosk model out of the APK once; Vosk needs a real directory. */
-    private fun prepareModel(): File {
-        val dest = File(filesDir, MODEL_DIR)
-        val marker = File(dest, ".copied_v1")
-        if (marker.exists()) return dest
-        if (assets.list(MODEL_DIR).isNullOrEmpty()) throw IllegalStateException("model-hi missing from assets")
-        dest.deleteRecursively()
-        copyAssetDir(MODEL_DIR, dest)
-        marker.writeText("ok")
-        return dest
-    }
-
-    private fun copyAssetDir(assetPath: String, target: File) {
-        val children = assets.list(assetPath) ?: emptyArray()
-        if (children.isEmpty()) {
-            target.parentFile?.mkdirs()
-            assets.open(assetPath).use { input -> FileOutputStream(target).use { input.copyTo(it) } }
-        } else {
-            target.mkdirs()
-            for (c in children) copyAssetDir("$assetPath/$c", File(target, c))
         }
     }
 

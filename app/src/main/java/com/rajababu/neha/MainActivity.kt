@@ -40,6 +40,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import org.vosk.Recognizer
+import org.vosk.android.SpeechService
+import org.vosk.android.RecognitionListener as VoskListener
 
 /**
  * Full-screen 3D Neha. Owns the conversation:
@@ -69,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingAutoListen = false
 
     private var recognizer: SpeechRecognizer? = null
+    private var voskService: SpeechService? = null
     @Volatile private var live: GeminiLiveClient? = null
     private var mic: MicStreamer? = null
     private var player: PcmPlayer? = null
@@ -371,7 +375,85 @@ class MainActivity : AppCompatActivity() {
         return r
     }
 
+    // ---- offline command recognition with the bundled Vosk Hindi model (no Google language pack needed)
+
+    private fun vText(json: String?, key: String): String = try {
+        JSONObject(json ?: "{}").optString(key)
+    } catch (e: Exception) {
+        ""
+    }
+
+    private fun stopVosk() {
+        try {
+            voskService?.shutdown()
+        } catch (_: Exception) {
+        }
+        voskService = null
+    }
+
+    private fun finishVosk(sid: Int, text: String) {
+        if (sid != sessionId || state != State.LISTENING) return
+        stopVosk()
+        if (text.isBlank()) endSession() else route(text)
+    }
+
+    private fun startVosk() {
+        val sid = sessionId
+        Thread({
+            val model = try {
+                VoskModelHolder.get(applicationContext)
+            } catch (e: Throwable) {
+                Log.e(TAG, "vosk model unavailable", e)
+                null
+            }
+            main.post {
+                if (sid != sessionId || state != State.LISTENING) return@post
+                if (model == null) {
+                    startLive(null)
+                    return@post
+                }
+                try {
+                    val ss = SpeechService(Recognizer(model, 16000.0f), 16000.0f)
+                    voskService = ss
+                    ss.startListening(object : VoskListener {
+                        override fun onPartialResult(hypothesis: String?) {
+                            val t = vText(hypothesis, "partial")
+                            if (t.isNotBlank() && sid == sessionId && state == State.LISTENING) caption(t, "user")
+                        }
+
+                        override fun onResult(hypothesis: String?) {
+                            val t = vText(hypothesis, "text")
+                            if (t.isNotBlank()) finishVosk(sid, t)
+                        }
+
+                        override fun onFinalResult(hypothesis: String?) {
+                            val t = vText(hypothesis, "text")
+                            if (t.isNotBlank()) finishVosk(sid, t)
+                        }
+
+                        override fun onError(exception: Exception?) {
+                            Log.w(TAG, "vosk error: $exception")
+                            if (sid == sessionId && state == State.LISTENING) {
+                                stopVosk()
+                                startLive(null)
+                            }
+                        }
+
+                        override fun onTimeout() = finishVosk(sid, "")
+                    }, 9000)
+                } catch (e: Throwable) {
+                    Log.e(TAG, "vosk start failed", e)
+                    startLive(null)
+                }
+            }
+        }, "neha-vosk-cmd").start()
+    }
+
     private fun startRecognizer() {
+        if (!Prefs.load(this).useGoogleStt) {
+            startVosk()
+            return
+        }
         val rec = recognizer ?: createRecognizer().also { recognizer = it }
         if (rec == null) {
             // No speech recogniser on this phone at all: go straight to the streaming engine.
@@ -641,6 +723,7 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
         tts.stop()
+        stopVosk()
         muteBeep(false)
         val wasIdle = state == State.IDLE
         state = State.IDLE

@@ -16,12 +16,14 @@ import android.provider.Settings
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import android.speech.SpeechRecognizer
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import java.util.Locale
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -64,6 +66,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var swFps: Switch
     private lateinit var btnYaw: Button
     private lateinit var swWake: Switch
+    private lateinit var swGoogleStt: Switch
 
     private class HealthRow(val dot: View, val status: TextView, val button: Button)
 
@@ -230,7 +233,8 @@ class SettingsActivity : AppCompatActivity() {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
         }
-        addHealthRow(hc, "pack", "ऑफलाइन हिंदी स्पीच पैक") { openSpeechPackSettings() }
+        addHealthRow(hc, "pack", "हुक्म पहचानना (ऑफलाइन हिंदी)") { openSpeechPackSettings() }
+        addHealthRow(hc, "tts", "हिंदी आवाज़ (नेहा के बोलने के लिए)") { installTtsVoice() }
 
         // ---- offline triggers
         val off = card(
@@ -256,6 +260,14 @@ class SettingsActivity : AppCompatActivity() {
             isChecked = s.torchToggle
         }
         off.addView(cbTorch)
+        swGoogleStt = Switch(this).apply {
+            text = "Google स्पीच इस्तेमाल करो (सिर्फ़ तब, जब फोन में हिंदी ऑफलाइन पैक हो)"
+            setTextColor(Color.WHITE)
+            isChecked = s.useGoogleStt
+            setPadding(0, dp(10), 0, 0)
+            setOnCheckedChangeListener { _, _ -> refreshHealth() }
+        }
+        off.addView(swGoogleStt)
         off.addView(
             text(
                 "बिल्ट-इन ऑफलाइन: आज की तारीख/दिन, जोड़-घटाव-गुणा-भाग, \"7 बजे का अलार्म\", \"5 मिनट का टाइमर\", और नीचे लिखी आपकी निजी जानकारी।",
@@ -411,7 +423,43 @@ class SettingsActivity : AppCompatActivity() {
         val bat = pm.isIgnoringBatteryOptimizations(packageName)
         setHealth("battery", bat, if (bat) "छूट मिली हुई है" else "सिस्टम सर्विस को बंद कर सकता है")
 
-        checkSpeechPack()
+        if (swGoogleStt.isChecked) {
+            checkSpeechPack()
+        } else {
+            setHealth("pack", true, "ऐप के अंदर वाला हिंदी मॉडल चल रहा है, कुछ डाउनलोड नहीं करना")
+        }
+        checkTts()
+    }
+
+    private fun checkTts() {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(this) { status ->
+            runOnUiThread {
+                if (status == TextToSpeech.SUCCESS) {
+                    val r = engine?.isLanguageAvailable(Locale("hi", "IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                    val ok = r >= TextToSpeech.LANG_AVAILABLE
+                    setHealth("tts", ok, if (ok) "हिंदी आवाज़ मौजूद है" else "हिंदी आवाज़ नहीं है; जवाब स्क्रीन पर लिखे दिखेंगे, बटन से आवाज़ जोड़ें")
+                } else {
+                    setHealth("tts", null, "आवाज़ इंजन चालू नहीं हो पाया")
+                }
+                engine?.shutdown()
+            }
+        }
+    }
+
+    private fun installTtsVoice() {
+        val tries = listOf(
+            Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA),
+            Intent("com.android.settings.TTS_SETTINGS"),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (i in tries) {
+            try {
+                startActivity(i)
+                return
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun checkSpeechPack() {
@@ -494,6 +542,7 @@ class SettingsActivity : AppCompatActivity() {
         s.voice = etVoice.text.toString().trim().ifBlank { Prefs.DEF_VOICE }
         s.fps = if (swFps.isChecked) 60 else 30
         s.wakeEnabled = swWake.isChecked
+        s.useGoogleStt = swGoogleStt.isChecked
 
         val pin = etPin.text.toString().trim()
         if (pin.isEmpty() || Regex("\\d{4,6}").matches(pin)) {
