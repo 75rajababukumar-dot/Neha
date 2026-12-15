@@ -37,7 +37,7 @@ import org.vosk.android.RecognitionListener as VoskListener
  */
 object NehaCore {
     private const val TAG = "NehaCore"
-    private const val IDLE_TIMEOUT_MS = 25_000L
+    private const val IDLE_TIMEOUT_MS = 45_000L
     private const val LISTEN_GUARD_MS = 20_000L
 
     enum class State { IDLE, LISTENING, LIVE, SPEAKING }
@@ -347,6 +347,13 @@ object NehaCore {
     }
 
     private fun startRecognizer() {
+        // Jarvis-style: no local recogniser at all. The mic is streamed straight to Gemini Live,
+        // whose server-side voice detection decides when the user has finished speaking.
+        val p = Prefs.load(app)
+        if (p.directLive && p.apiKey.isNotBlank() && isOnline()) {
+            startLive(null)
+            return
+        }
         if (!Prefs.load(app).useGoogleStt) {
             startVosk()
             return

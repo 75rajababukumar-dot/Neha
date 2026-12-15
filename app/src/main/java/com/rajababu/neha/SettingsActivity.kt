@@ -68,6 +68,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var swWake: Switch
     private lateinit var swGoogleStt: Switch
     private lateinit var swOverlay: Switch
+    private lateinit var swDirect: Switch
     private lateinit var btnOverlaySize: Button
 
     private class HealthRow(val dot: View, val status: TextView, val button: Button)
@@ -272,6 +273,13 @@ class SettingsActivity : AppCompatActivity() {
             isChecked = s.torchToggle
         }
         off.addView(cbTorch)
+        swDirect = Switch(this).apply {
+            text = "Jarvis जैसा सुनना: माइक की आवाज़ सीधे Gemini को (इंटरनेट + API key हो तब)"
+            setTextColor(Color.WHITE)
+            isChecked = s.directLive
+            setPadding(0, dp(10), 0, 0)
+        }
+        off.addView(swDirect)
         swGoogleStt = Switch(this).apply {
             text = "Google स्पीच इस्तेमाल करो (सिर्फ़ तब, जब फोन में हिंदी ऑफलाइन पैक हो)"
             setTextColor(Color.WHITE)
@@ -580,6 +588,7 @@ class SettingsActivity : AppCompatActivity() {
         s.fps = if (swFps.isChecked) 60 else 30
         s.wakeEnabled = swWake.isChecked
         s.useGoogleStt = swGoogleStt.isChecked
+        s.directLive = swDirect.isChecked
         s.overlayEnabled = swOverlay.isChecked
 
         val pin = etPin.text.toString().trim()
