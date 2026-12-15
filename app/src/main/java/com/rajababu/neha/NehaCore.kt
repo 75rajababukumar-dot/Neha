@@ -239,7 +239,7 @@ object NehaCore {
 
     private fun stopVosk() {
         try {
-            voskService?.shutdown()
+            voskService?.let { it.cancel(); it.shutdown() }
         } catch (_: Exception) {
         }
         voskService = null
@@ -441,6 +441,7 @@ object NehaCore {
     /** Speaks [msg], then ends the session. A watchdog makes sure we never hang if TTS stays silent. */
     private fun speakThenEnd(msg: String) {
         state = State.SPEAKING
+        ensureMediaVolume()
         setUi("talking")
         caption(msg, "neha")
         val sid = sessionId
@@ -504,15 +505,32 @@ object NehaCore {
             @Suppress("DEPRECATION")
             savedSpeaker = am.isSpeakerphoneOn
             am.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (Build.VERSION.SDK_INT >= 31) {
+                am.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    ?.let { am.setCommunicationDevice(it) }
+            }
             @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = true
             val max = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
             if (am.getStreamVolume(AudioManager.STREAM_VOICE_CALL) < max * 0.7) {
                 am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, (max * 0.85).toInt(), 0)
             }
+            ensureMediaVolume()
             commMode = true
         } catch (e: Exception) {
             Log.w(TAG, "comm mode failed: $e")
+        }
+    }
+
+    /** A silent phone (media volume ~0) is the most common reason Neha seems mute. */
+    private fun ensureMediaVolume() {
+        try {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (am.getStreamVolume(AudioManager.STREAM_MUSIC) < max * 0.45) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, (max * 0.6).toInt(), 0)
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -520,6 +538,7 @@ object NehaCore {
         if (!commMode) return
         val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         try {
+            if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
             @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = savedSpeaker
             am.mode = savedAudioMode

@@ -17,6 +17,9 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.graphics.drawable.GradientDrawable
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import kotlin.math.abs
@@ -45,6 +48,11 @@ object OverlayManager : UiSink {
 
     private var posX = -1
     private var posY = -1
+
+    private var micOn = false
+    private var micDot: TextView? = null
+    private var menu: View? = null
+    private val menuHider = Runnable { hideMenu() }
 
     private var walking = false
     private var walkAnim: ValueAnimator? = null
@@ -103,7 +111,7 @@ object OverlayManager : UiSink {
             params.x = if (posX >= 0) posX else dm.widthPixels - w - dp(c, 6)
             params.y = if (posY >= 0) posY else (dm.heightPixels * 0.52f).toInt()
 
-            layout.onTap = { NehaCore.toggle() }
+            layout.onTap = { toggleMenu() }
             layout.onLong = {
                 try {
                     c.startActivity(
@@ -113,7 +121,7 @@ object OverlayManager : UiSink {
                 } catch (_: Exception) {
                 }
             }
-            layout.onDragStart = { stopWalk() }
+            layout.onDragStart = { stopWalk(); hideMenu() }
             layout.onDrag = { dx, dy ->
                 val p = lp
                 if (p != null) {
@@ -124,6 +132,17 @@ object OverlayManager : UiSink {
                     push()
                 }
             }
+
+            val dot = TextView(c).apply {
+                text = "🎤 सुन रही हूँ"
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                setPadding(dp(c, 8), dp(c, 3), dp(c, 8), dp(c, 3))
+                background = GradientDrawable().apply { cornerRadius = dp(c, 12).toFloat(); setColor(0xEEFF2D55.toInt()) }
+                visibility = if (micOn) View.VISIBLE else View.GONE
+            }
+            layout.addView(dot, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            micDot = dot
 
             layout.alpha = 0f
             layout.scaleX = 0.3f
@@ -147,6 +166,8 @@ object OverlayManager : UiSink {
     private fun hide() {
         if (!shown && root == null) return
         stopWalk()
+        hideMenu()
+        micDot = null
         hopAnim?.cancel()
         NehaCore.removeSink(this)
         try {
@@ -178,7 +199,89 @@ object OverlayManager : UiSink {
     override fun js(code: String) {
         val w = web ?: return
         if (!pageReady) return
-        w.post { w.evaluateJavascript(code, null) }
+        w.post { try { w.evaluateJavascript(code, null) } catch (_: Throwable) {} }
+    }
+
+    override fun micActive(on: Boolean) {
+        micOn = on
+        main.post {
+            micDot?.visibility = if (on) View.VISIBLE else View.GONE
+            if (menu != null) hideMenu()
+        }
+    }
+
+    // ------------------------------------------------------------------ tap menu
+
+    private fun toggleMenu() {
+        if (menu != null) hideMenu() else showMenu()
+    }
+
+    private fun showMenu() {
+        val c = app ?: return
+        val p = lp ?: return
+        val manager = wm ?: return
+        hideMenu()
+        stopWalk()
+        val box = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8))
+            background = GradientDrawable().apply { cornerRadius = dp(c, 16).toFloat(); setColor(0xF2201436.toInt()); setStroke(dp(c, 1), 0x55FFFFFF) }
+        }
+        fun btn(label: String, color: Int, onClick: () -> Unit) {
+            val t = TextView(c).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setPadding(dp(c, 12), dp(c, 11), dp(c, 12), dp(c, 11))
+                background = GradientDrawable().apply { cornerRadius = dp(c, 12).toFloat(); setColor(color) }
+                setOnClickListener {
+                    hideMenu()
+                    try { onClick() } catch (e: Throwable) { android.util.Log.e("NehaOverlay", "menu action", e) }
+                }
+            }
+            val lpb = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lpb.topMargin = dp(c, 4)
+            box.addView(t, lpb)
+        }
+        if (micOn) btn("⏹ सुनना रोको", 0xFFFF2D55.toInt()) { NehaCore.endSession() }
+        else btn("🎤 बोलिए", 0xFF2F7BFF.toInt()) { NehaCore.begin() }
+        btn("✖ बंद करो", 0xFF5A2A3A.toInt()) {
+            val st = Prefs.load(c)
+            st.overlayEnabled = false
+            Prefs.save(c, st)
+            NehaCore.endSession()
+            hide()
+        }
+        btn("रद्द", 0xFF3A3552.toInt()) { }
+
+        val dm = c.resources.displayMetrics
+        val mw = dp(c, 170)
+        val mh = dp(c, 4 * 46 + 16)
+        val mp = WindowManager.LayoutParams(
+            mw, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        )
+        mp.gravity = Gravity.TOP or Gravity.START
+        mp.x = (p.x + p.width / 2 - mw / 2).coerceIn(0, max(0, dm.widthPixels - mw))
+        val below = p.y + p.height + dp(c, 4)
+        mp.y = if (below + mh <= dm.heightPixels) below else max(0, p.y - mh - dp(c, 4))
+        try {
+            manager.addView(box, mp)
+            menu = box
+            main.postDelayed(menuHider, 7000)
+        } catch (e: Exception) {
+            android.util.Log.e("NehaOverlay", "menu failed", e)
+        }
+    }
+
+    private fun hideMenu() {
+        main.removeCallbacks(menuHider)
+        val m = menu ?: return
+        menu = null
+        try { wm?.removeView(m) } catch (_: Exception) {}
     }
 
     // ------------------------------------------------------------------ movement
@@ -201,6 +304,7 @@ object OverlayManager : UiSink {
 
     private fun startWalk(run: Boolean) {
         stopWalk()
+        hideMenu()
         walking = true
         nextLeg(run, 5)
     }

@@ -55,6 +55,15 @@ class NehaTts(context: Context) {
             val en = engine.setLanguage(Locale("en", "IN"))
             if (en == TextToSpeech.LANG_MISSING_DATA || en == TextToSpeech.LANG_NOT_SUPPORTED) engine.language = Locale.getDefault()
         }
+        try {
+            engine.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+        } catch (_: Exception) {
+        }
         engine.setSpeechRate(0.97f)
         engine.setPitch(1.12f)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

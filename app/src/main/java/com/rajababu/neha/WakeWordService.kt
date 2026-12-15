@@ -174,7 +174,7 @@ class WakeWordService : Service() {
 
     private fun stopListening() {
         try {
-            speech?.shutdown()
+            speech?.let { it.cancel(); it.shutdown() }
         } catch (_: Exception) {
         }
         speech = null

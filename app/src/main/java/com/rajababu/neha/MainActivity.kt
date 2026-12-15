@@ -60,7 +60,7 @@ class MainActivity : AppCompatActivity(), UiSink {
         buildUi()
         requestAllPermissions()
         handleIntent(intent)
-        main.postDelayed({ askOverlayPermissionOnce() }, 1200)
+        main.postDelayed({ showLastCrash(); askOverlayPermissionOnce() }, 1200)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -101,7 +101,7 @@ class MainActivity : AppCompatActivity(), UiSink {
 
     override fun js(code: String) {
         if (!pageReady) return
-        web.post { web.evaluateJavascript(code, null) }
+        web.post { try { web.evaluateJavascript(code, null) } catch (_: Throwable) {} }
     }
 
     override fun keepScreenOn(on: Boolean) {
@@ -109,7 +109,11 @@ class MainActivity : AppCompatActivity(), UiSink {
     }
 
     override fun micActive(on: Boolean) {
-        runOnUiThread { (micBtn.background as? GradientDrawable)?.setColor(if (on) 0x99FF4F8B.toInt() else 0x33FFFFFF) }
+        runOnUiThread { (micBtn.background as? GradientDrawable)?.setColor(if (on) 0xFFFF2D55.toInt() else 0x33FFFFFF)
+            micBtn.setColorFilter(Color.WHITE)
+            if (on) micBtn.animate().scaleX(1.18f).scaleY(1.18f).setDuration(200).start()
+            else micBtn.animate().scaleX(1f).scaleY(1f).setDuration(200).start()
+        }
     }
 
     // ------------------------------------------------------------------ UI
@@ -188,6 +192,23 @@ class MainActivity : AppCompatActivity(), UiSink {
     /** The service keeps the process (and the floating Neha) alive; it needs the mic permission first. */
     private fun ensureService() {
         if (hasMic() && !WakeWordService.running) WakeWordService.start(this)
+    }
+
+    private fun showLastCrash() {
+        val f = java.io.File(filesDir, "last_crash.txt")
+        if (!f.exists() || isFinishing) return
+        val txt = try { f.readText().take(3500) } catch (_: Exception) { return }
+        f.delete()
+        val tv = android.widget.TextView(this).apply { text = txt; textSize = 10f; setTextIsSelectable(true); setPadding(32, 16, 32, 16) }
+        AlertDialog.Builder(this)
+            .setTitle("पिछली बार ऐप क्रैश हुआ था")
+            .setView(android.widget.ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("कॉपी करें") { _, _ ->
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("crash", txt))
+            }
+            .setNegativeButton("बंद", null)
+            .show()
     }
 
     private fun askOverlayPermissionOnce() {

@@ -110,7 +110,7 @@ const OV = /[?&]mode=overlay/.test(location.search);
 const cfg = { model: '', fallback: '', fps: 30, yaw: 270, isDefault: true };
 const st = { emotion: 'HAPPY', state: 'idle', amp: 0, ampT: 0, ampSmooth: 0 };
 // movement: mv = walking intensity (0..1.8), dir = facing/travel direction (-1 left, +1 right)
-const mv = { dir: 0, speed: 0, cur: 0, face: 0, phase: 0, x: 0, auto: null, fx: null, fxT: 0, lastEvt: 0 };
+const mv = { dir: 0, speed: 0, cur: 0, face: 0, phase: 0, x: 0, z: 0, auto: null, fx: null, fxT: 0, lastEvt: 0 };
 const $ = id => document.getElementById(id);
 
 /* ---------------- renderer / scene ---------------- */
@@ -451,22 +451,26 @@ function frame(nowMs) {
   // ---- walking / running / jumping / spinning / dancing
   mv.cur += (mv.speed - mv.cur) * (1 - Math.exp(-dt * 6));
   let wob = 0, lean = 0, hop = 0, spin = 0, sway = 0;
-  if (mv.auto) {                                    // scripted in-scene walk (full-screen mode only)
+  let hdT = mv.dir * 1.0;                          // heading target (overlay: left/right only)
+  if (mv.auto) {                                   // scripted walk around the stage (full-screen mode)
     const A = mv.auto; A.t += dt;
     const u = Math.min(1, A.t / A.dur);
-    const nx = A.x0 + (A.x1 - A.x0) * (u * u * (3 - 2 * u));
-    mv.dir = Math.sign(nx - mv.x) || mv.dir; mv.x = nx;
+    const e2 = u * u * (3 - 2 * u);
+    mv.x = A.x0 + (A.x1 - A.x0) * e2;
+    mv.z = A.z0 + (A.z1 - A.z0) * e2;
     mv.speed = u < 1 ? A.speed : 0;
-    if (u >= 1) { if (A.next) A.next(); else mv.auto = null; }
-  } else if (OV) { mv.x += (0 - mv.x) * (1 - Math.exp(-dt * 6)); }
+    if (u < 1) hdT = Math.atan2(A.x1 - A.x0, A.z1 - A.z0);
+    else { if (A.next) A.next(); else { mv.auto = null; mv.speed = 0; } }
+  } else if (OV) { mv.x += (0 - mv.x) * (1 - Math.exp(-dt * 6)); mv.z += (0 - mv.z) * (1 - Math.exp(-dt * 6)); }
+  if (!mv.auto && !OV && mv.dir === 0) hdT = 0;
   if (mv.cur > 0.02) {
-    mv.phase += dt * 7.5 * mv.cur;
-    hop += Math.abs(Math.sin(mv.phase)) * 0.045 * Math.min(1.4, mv.cur);
-    wob = Math.sin(mv.phase) * 0.07 * Math.min(1.4, mv.cur);
-    lean = 0.06 * mv.cur;
+    mv.phase += dt * 8 * mv.cur;
+    hop += Math.abs(Math.sin(mv.phase)) * 0.06 * Math.min(1.4, mv.cur);
+    wob = Math.sin(mv.phase) * 0.12 * Math.min(1.4, mv.cur);
+    lean = 0.08 * mv.cur;
   }
-  if (mv.dir !== 0) mv.face += (mv.dir * 0.9 - mv.face) * (1 - Math.exp(-dt * 8));
-  else mv.face += (0 - mv.face) * (1 - Math.exp(-dt * 5));
+  let dh = hdT - mv.face; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
+  mv.face += dh * (1 - Math.exp(-dt * 7));
   if (mv.fx) {
     mv.fxT += dt; const f = mv.fx, p = mv.fxT / f.dur;
     if (p >= 1) { mv.fx = null; }
@@ -475,6 +479,7 @@ function frame(nowMs) {
     else if (f.kind === 'dance') { sway = Math.sin(mv.fxT * 9) * 0.22; hop += Math.abs(Math.sin(mv.fxT * 9)) * 0.06; wob += Math.sin(mv.fxT * 4.5) * 0.12; spin = Math.sin(mv.fxT * 3) * 0.6; }
   }
   rig.position.x = tremble + mv.x;
+  rig.position.z = mv.z;
   rig.position.y += hop;
   rig.rotation.set(pose.pitch + lean, pose.away + tremble * 2 + mv.face + spin + sway, pose.roll + wob, 'YXZ');
 
@@ -580,16 +585,19 @@ const api = {
   action(name) {
     mv.lastEvt = performance.now(); name = String(name);
     const halfW = () => { const d = camera.position.distanceTo(CAM_TARGET); return Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * d * camera.aspect; };
-    const go = (x1, speed, next) => { mv.auto = { x0: mv.x, x1, t: 0, dur: Math.max(0.6, Math.abs(x1 - mv.x) / (0.55 * speed)), speed, next }; };
+    const go = (x1, z1, speed, next) => {
+      const dist = Math.hypot(x1 - mv.x, z1 - mv.z);
+      mv.auto = { x0: mv.x, z0: mv.z, x1, z1, t: 0, dur: Math.max(0.5, dist / (0.8 * speed)), speed, next };
+    };
     if (name === 'stop') { mv.auto = null; mv.speed = 0; mv.dir = 0; mv.fx = null; return; }
     if (name === 'jump' || name === 'spin' || name === 'dance') { mv.fx = { kind: name, dur: name === 'dance' ? 4.5 : name === 'spin' ? 1.2 : 0.8 }; mv.fxT = 0; return; }
     if (OV) return;                                   // in the floating window the native window itself moves
-    const A = halfW() * 0.32;
-    if (name === 'come_back') { go(0, 1, () => { mv.auto = null; mv.speed = 0; mv.dir = 0; }); return; }
+    const A = halfW() * 0.6;
+    if (name === 'come_back') { go(0, 0, 1.2, () => { mv.auto = null; mv.speed = 0; mv.dir = 0; }); return; }
     if (name === 'walk' || name === 'run') {
-      const sp = name === 'run' ? 1.8 : 1, n = { i: 0 };
-      const legs = [A, -A, A * 0.5, -A * 0.6, 0];
-      const step = () => { if (n.i >= legs.length) { mv.auto = null; mv.speed = 0; mv.dir = 0; return; } go(legs[n.i++], sp, step); };
+      const sp = name === 'run' ? 2 : 1, n = { i: 0 };
+      const legs = [[A, 0.3], [A * 0.6, -1.4], [-A, -0.6], [-A * 0.7, 0.6], [0.0, -0.2], [0, 0]];
+      const step = () => { if (n.i >= legs.length) { mv.auto = null; mv.speed = 0; mv.dir = 0; return; } const l = legs[n.i++]; go(l[0], l[1], sp, step); };
       step();
     }
   },
