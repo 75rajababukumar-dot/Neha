@@ -169,6 +169,46 @@ class NehaAccessibilityService : AccessibilityService() {
         return false
     }
 
+    /** Types [text] into the focused editable field (or the first editable one on screen). */
+    fun typeText(text: String): Boolean {
+        for (root in allRoots()) {
+            var target: AccessibilityNodeInfo? = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (target == null || !target.isEditable) {
+                var found: AccessibilityNodeInfo? = null
+                walk(root) { n ->
+                    if (n.isEditable && n.isVisibleToUser) {
+                        found = n
+                        true
+                    } else false
+                }
+                target = found
+            }
+            if (target != null) {
+                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                val args = android.os.Bundle()
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+            }
+        }
+        return false
+    }
+
+    /** Presses the keyboard's Search/Enter key in the focused field, or taps a visible Search button. */
+    fun pressEnter(): Boolean {
+        for (root in allRoots()) {
+            val f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (f != null && android.os.Build.VERSION.SDK_INT >= 30 &&
+                f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            ) return true
+        }
+        return clickByText("Search", "खोजें", "सर्च")
+    }
+
+    fun tapFraction(fx: Float, fy: Float) {
+        val dm = resources.displayMetrics
+        tap(dm.widthPixels * fx, dm.heightPixels * fy)
+    }
+
     fun readScreenText(maxChars: Int = 3500): String {
         val sb = StringBuilder()
         val root = rootInActiveWindow ?: return ""

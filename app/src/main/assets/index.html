@@ -110,7 +110,7 @@ const OV = /[?&]mode=overlay/.test(location.search);
 const cfg = { model: '', fallback: '', fps: 30, yaw: 270, isDefault: true };
 const st = { emotion: 'HAPPY', state: 'idle', amp: 0, ampT: 0, ampSmooth: 0 };
 // movement: mv = walking intensity (0..1.8), dir = facing/travel direction (-1 left, +1 right)
-const mv = { dir: 0, speed: 0, cur: 0, face: 0, phase: 0, x: 0, z: 0, auto: null, fx: null, fxT: 0, lastEvt: 0 };
+const mv = { sit: false, sitT: 0, nextAuto: 0, standAt: 0, dir: 0, speed: 0, cur: 0, face: 0, phase: 0, x: 0, z: 0, auto: null, fx: null, fxT: 0, lastEvt: 0 };
 const $ = id => document.getElementById(id);
 
 /* ---------------- renderer / scene ---------------- */
@@ -143,7 +143,7 @@ controls.maxPolarAngle = Math.PI * 0.62;
 controls.minAzimuthAngle = -Math.PI * 0.45;
 controls.maxAzimuthAngle = Math.PI * 0.45;
 controls.rotateSpeed = 0.7;
-controls.enabled = !OV;
+controls.enabled = false;           // fixed camera: no zoom / drag in the full screen either
 controls.update();
 
 /* studio lighting */
@@ -183,6 +183,32 @@ const pMat = new THREE.PointsMaterial({ size: 0.045, map: radialTexture(), trans
   blending: THREE.AdditiveBlending, color: 0xffd6ec, toneMapped: false, sizeAttenuation: true });
 if (!OV) scene.add(new THREE.Points(pGeo, pMat));
 const particles = pGeo.getAttribute('position');
+
+/* ---------------- little house + garden (full-screen scene only) ---------------- */
+const houseG = new THREE.Group();
+const HOUSE_Z = -2.7;
+if (!OV) {
+  const std = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.85, metalness: 0 }, o || {}));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(4.2, 48), std(0x1c1436, { transparent: true, opacity: 0.9 }));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = -0.002; scene.add(ground);
+  const path = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 1.9), std(0x3a2d5c));
+  path.rotation.x = -Math.PI / 2; path.position.set(0, 0.001, 1.05); houseG.add(path);
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.7, 0.8), std(0xf1dcc4)); walls.position.y = 0.35; houseG.add(walls);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(0.98, 0.5, 4), std(0xb5443a)); roof.rotation.y = Math.PI / 4; roof.position.y = 0.95; roof.scale.set(1.05, 1, 0.75); houseG.add(roof);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.38, 0.03), std(0x6b3f2a)); door.position.set(0, 0.19, 0.41); houseG.add(door);
+  const step = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.16), std(0xb9b0c9)); step.position.set(0, 0.02, 0.5); houseG.add(step);
+  const winM = new THREE.MeshBasicMaterial({ color: 0xffd98a, toneMapped: false });
+  [-0.36, 0.36].forEach(x => {
+    const w = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.02), winM); w.position.set(x, 0.42, 0.405); houseG.add(w);
+    const fr = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.025), std(0x5a3a2a)); fr.position.set(x, 0.42, 0.41); houseG.add(fr);
+  });
+  const chim = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.25, 0.1), std(0x7a4a3a)); chim.position.set(0.32, 1.0, -0.05); houseG.add(chim);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.35, 8), std(0x5a3a2a)); trunk.position.set(0.95, 0.175, 0.1); houseG.add(trunk);
+  const crown = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 12), std(0x2f8f5a)); crown.position.set(0.95, 0.6, 0.1); houseG.add(crown);
+  const lamp = new THREE.PointLight(0xffc878, 1.2, 3); lamp.position.set(0, 0.5, 0.9); houseG.add(lamp);
+  houseG.position.set(-0.3, 0, HOUSE_Z); scene.add(houseG);
+}
+function houseX() { return houseG.position.x; }
 
 /* ---------------- character rig ---------------- */
 // rig  = pose (bounce, lean, turn) about the waist pivot
@@ -478,6 +504,9 @@ function frame(nowMs) {
     else if (f.kind === 'spin') { spin = p * Math.PI * 2; hop += Math.sin(p * Math.PI) * 0.08; }
     else if (f.kind === 'dance') { sway = Math.sin(mv.fxT * 9) * 0.22; hop += Math.abs(Math.sin(mv.fxT * 9)) * 0.06; wob += Math.sin(mv.fxT * 4.5) * 0.12; spin = Math.sin(mv.fxT * 3) * 0.6; }
   }
+  mv.sitT += ((mv.sit && !mv.auto && !mv.fx ? 1 : 0) - mv.sitT) * (1 - Math.exp(-dt * 7));
+  hop *= (1 - mv.sitT);
+  lean += 0.12 * mv.sitT;
   rig.position.x = tremble + mv.x;
   rig.position.z = mv.z;
   rig.position.y += hop;
@@ -485,7 +514,8 @@ function frame(nowMs) {
 
   // squash & stretch: talking + breathing (the "jaw" for models without a face rig)
   const sy = 1 + breath * 0.006 + amp * 0.018, sx = 1 - amp * 0.007 - breath * 0.003;
-  fit.scale.set(baseScale * sx, baseScale * sy, baseScale * sx);
+  const sitK = 1 - 0.26 * mv.sitT;
+  fit.scale.set(baseScale * sx * (1 + 0.07 * mv.sitT), baseScale * sy * sitK, baseScale * sx * (1 + 0.07 * mv.sitT));
 
   // morph-target models
   if (morphMeshes.length) {
@@ -510,6 +540,24 @@ function frame(nowMs) {
     mouthMesh.scale.x = face.mouthW * (0.8 + 0.25 * open);
   }
 
+  // ---- her own mind (full-screen): wanders, sits, visits her house when nobody is talking to her
+  if (!OV) {
+    if (st.state !== 'idle') mv.nextAuto = nowMs + 9000;
+    else if (nowMs > mv.nextAuto && !mv.auto && !mv.fx) {
+      mv.nextAuto = nowMs + 6000 + Math.random() * 8000;
+      if (mv.sit && nowMs > mv.standAt) api.action('stand');
+      else if (!mv.sit) {
+        const r = Math.random();
+        if (r < 0.4) api.action('walk');
+        else if (r < 0.62) api.action('go_house');
+        else if (r < 0.78) api.action('sit');
+        else if (r < 0.88) api.action('jump');
+        else if (r < 0.95) api.action('dance');
+        else api.action('spin');
+      }
+    }
+  }
+
   updateTears(dt, e, nowMs);
   if (mixer) { updateClip(); mixer.update(dt); }
 
@@ -531,7 +579,6 @@ function frame(nowMs) {
   }
   if (PN) particles.needsUpdate = true;
 
-  if (!OV) controls.update();
   renderer.render(scene, camera);
 }
 
@@ -543,6 +590,11 @@ function resize() {
   // keep the whole figure in frame on narrow portrait screens
   camera.fov = OV ? 36 : (w / h < 0.6 ? 40 : 34);
   camera.updateProjectionMatrix();
+  if (!OV) {
+    const d = camera.position.distanceTo(new THREE.Vector3(0, 1.0, HOUSE_Z));
+    const hw = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * d * camera.aspect;
+    houseG.position.x = -Math.min(hw * 0.45, 1.4);
+  }
 }
 window.addEventListener('resize', resize);
 resize();
@@ -581,7 +633,7 @@ const api = {
   setState(s) { st.state = s; },
   setAmp(a) { st.amp = Math.max(0, Math.min(1, +a || 0)); st.ampT = performance.now(); },
   setCaption,
-  setWalk(dir, speed) { mv.lastEvt = performance.now(); mv.auto = null; mv.dir = +dir || 0; mv.speed = Math.max(0, +speed || 0); },
+  setWalk(dir, speed) { mv.lastEvt = performance.now(); mv.auto = null; if (speed > 0) mv.sit = false; mv.dir = +dir || 0; mv.speed = Math.max(0, +speed || 0); },
   action(name) {
     mv.lastEvt = performance.now(); name = String(name);
     const halfW = () => { const d = camera.position.distanceTo(CAM_TARGET); return Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * d * camera.aspect; };
@@ -589,14 +641,23 @@ const api = {
       const dist = Math.hypot(x1 - mv.x, z1 - mv.z);
       mv.auto = { x0: mv.x, z0: mv.z, x1, z1, t: 0, dur: Math.max(0.5, dist / (0.8 * speed)), speed, next };
     };
+    if (name === 'sit') { mv.auto = null; mv.speed = 0; mv.dir = 0; mv.fx = null; mv.sit = true; mv.standAt = performance.now() + 7000 + Math.random() * 6000; return; }
+    if (name === 'stand') { mv.sit = false; return; }
+    mv.sit = false;
     if (name === 'stop') { mv.auto = null; mv.speed = 0; mv.dir = 0; mv.fx = null; return; }
     if (name === 'jump' || name === 'spin' || name === 'dance') { mv.fx = { kind: name, dur: name === 'dance' ? 4.5 : name === 'spin' ? 1.2 : 0.8 }; mv.fxT = 0; return; }
     if (OV) return;                                   // in the floating window the native window itself moves
     const A = halfW() * 0.6;
+    if (name === 'go_house') {
+      const hx = houseX() + 0.02;
+      go(hx, -1.55, 1, () => { mv.auto = null; mv.speed = 0; mv.dir = 0; api.action('sit'); });
+      return;
+    }
     if (name === 'come_back') { go(0, 0, 1.2, () => { mv.auto = null; mv.speed = 0; mv.dir = 0; }); return; }
     if (name === 'walk' || name === 'run') {
       const sp = name === 'run' ? 2 : 1, n = { i: 0 };
-      const legs = [[A, 0.3], [A * 0.6, -1.4], [-A, -0.6], [-A * 0.7, 0.6], [0.0, -0.2], [0, 0]];
+      const R = () => (Math.random() * 2 - 1) * A, Z = () => -1.5 + Math.random() * 2.2;
+      const legs = [[R(), Z()], [R(), Z()], [R(), Z()], [0, 0.0]];
       const step = () => { if (n.i >= legs.length) { mv.auto = null; mv.speed = 0; mv.dir = 0; return; } const l = legs[n.i++]; go(l[0], l[1], sp, step); };
       step();
     }

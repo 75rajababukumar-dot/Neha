@@ -60,6 +60,10 @@ object OverlayManager : UiSink {
 
     // ------------------------------------------------------------------ visibility
 
+    fun attach(ctx: Context) {
+        if (app == null) app = ctx.applicationContext
+    }
+
     fun setSession(active: Boolean) {
         sessionActive = active
         sync()
@@ -156,6 +160,7 @@ object OverlayManager : UiSink {
             shown = true
             pageReady = false
             NehaCore.addSink(this)
+            scheduleAuto()
             webView.loadUrl(WebAssets.pageUrl(true))
         } catch (e: Exception) {
             android.util.Log.e("NehaOverlay", "show failed", e)
@@ -165,6 +170,7 @@ object OverlayManager : UiSink {
 
     private fun hide() {
         if (!shown && root == null) return
+        main.removeCallbacks(autoRun)
         stopWalk()
         hideMenu()
         micDot = null
@@ -295,6 +301,9 @@ object OverlayManager : UiSink {
                 "stop" -> stopWalk()
                 "come_back" -> goHome()
                 "jump" -> hop()
+                "sit" -> { stopWalk(); js("NehaUI.action('sit')") }
+                "stand" -> js("NehaUI.action('stand')")
+                "go_house" -> perch(left = true, bottom = true)
             }
         }
     }
@@ -302,11 +311,11 @@ object OverlayManager : UiSink {
     private fun screenW(): Int = app?.resources?.displayMetrics?.widthPixels ?: 0
     private fun screenH(): Int = app?.resources?.displayMetrics?.heightPixels ?: 0
 
-    private fun startWalk(run: Boolean) {
+    private fun startWalk(run: Boolean, legs: Int = 5) {
         stopWalk()
         hideMenu()
         walking = true
-        nextLeg(run, 5)
+        nextLeg(run, legs)
     }
 
     private fun nextLeg(run: Boolean, left: Int) {
@@ -363,6 +372,94 @@ object OverlayManager : UiSink {
         walkAnim?.cancel()
         walkAnim = null
         js("NehaUI.setWalk(0, 0)")
+    }
+
+    // ------------------------------------------------------------------ her own mind
+
+    private val autoRun = Runnable { autoStep() }
+    private var standRun: Runnable? = null
+
+    private fun scheduleAuto() {
+        main.removeCallbacks(autoRun)
+        main.postDelayed(autoRun, 6000L + Random.nextLong(8000L))
+    }
+
+    /** Every few seconds, when nobody is talking to her, she decides by herself what to do. */
+    private fun autoStep() {
+        if (!shown) return
+        val c = app
+        val busy = c == null || sessionActive || walking || menu != null || (hopAnim?.isRunning == true) || root?.isTouched() == true
+        if (!busy) {
+            standRun?.let { main.removeCallbacks(it) }
+            standRun = null
+            js("NehaUI.action('stand')")
+            val r = Random.nextFloat()
+            when {
+                r < 0.38f -> startWalk(false, 1)
+                r < 0.62f -> perch(left = Random.nextBoolean(), bottom = Random.nextFloat() < 0.7f)
+                r < 0.74f -> hop()
+                r < 0.84f -> js("NehaUI.action('dance')")
+                r < 0.90f -> js("NehaUI.action('spin')")
+                else -> {}
+            }
+        }
+        scheduleAuto()
+    }
+
+    /** Walks to a screen edge (bottom = on top of the navigation bar, else the top edge) and sits there for a while. */
+    private fun perch(left: Boolean, bottom: Boolean) {
+        val p = lp ?: return
+        val maxX = max(0, screenW() - p.width)
+        val maxY = max(0, screenH() - p.height)
+        val tx = if (left) (maxX * 0.02f).toInt() else (maxX * 0.98f).toInt()
+        val ty = if (bottom) (maxY * 0.985f).toInt() else (maxY * 0.04f).toInt()
+        walkTo(tx, ty, false) {
+            js("NehaUI.action('sit')")
+            val r = Runnable { js("NehaUI.action('stand')") }
+            standRun = r
+            main.postDelayed(r, 9000L + Random.nextLong(9000L))
+        }
+    }
+
+    private fun walkTo(tx: Int, ty: Int, run: Boolean, after: (() -> Unit)?) {
+        val p = lp ?: return
+        val c = app ?: return
+        stopWalk()
+        hideMenu()
+        walking = true
+        val sx = p.x
+        val sy = p.y
+        val dist = hypot((tx - sx).toDouble(), (ty - sy).toDouble()).toFloat()
+        val speed = dp(c, if (run) 430 else 170).toFloat()
+        val dur = (dist / speed * 1000f).toLong().coerceIn(700L, 9000L)
+        js("NehaUI.setWalk(${if (tx >= sx) 1 else -1}, ${if (run) 1.8 else 1.0})")
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        anim.duration = dur
+        anim.interpolator = LinearInterpolator()
+        anim.addUpdateListener {
+            val f = it.animatedFraction
+            p.x = (sx + (tx - sx) * f).toInt()
+            p.y = (sy + (ty - sy) * f).toInt()
+            posX = p.x
+            posY = p.y
+            push()
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (cancelled) return
+                walking = false
+                walkAnim = null
+                js("NehaUI.setWalk(0, 0)")
+                after?.invoke()
+            }
+        })
+        walkAnim = anim
+        anim.start()
     }
 
     private fun goHome() {
@@ -433,6 +530,9 @@ object OverlayManager : UiSink {
         private var lastY = 0f
         private var downT = 0L
         private var dragging = false
+        private var touching = false
+
+        fun isTouched() = touching
 
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
 
@@ -445,6 +545,7 @@ object OverlayManager : UiSink {
                     lastY = e.rawY
                     downT = e.eventTime
                     dragging = false
+                    touching = true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!dragging && hypot(e.rawX - downX, e.rawY - downY) > slop * 1.5f) {
@@ -457,7 +558,9 @@ object OverlayManager : UiSink {
                         lastY = e.rawY
                     }
                 }
+                MotionEvent.ACTION_CANCEL -> touching = false
                 MotionEvent.ACTION_UP -> {
+                    touching = false
                     if (!dragging) {
                         if (e.eventTime - downT > 650) onLong() else onTap()
                         performClick()

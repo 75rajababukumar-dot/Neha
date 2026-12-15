@@ -314,7 +314,7 @@ class SettingsActivity : AppCompatActivity() {
         )
         etKey = plainField(on, "Gemini API key", s.apiKey, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         etModel = plainField(on, "Live मॉडल का नाम", s.model, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        etVoice = plainField(on, "आवाज़ (Aoede या Kore)", s.voice, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        etVoice = plainField(on, "आवाज़ (Leda, Sulafat, Achernar, Zephyr, Aoede …)", s.voice, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
 
         // ---- 3D
         val m3 = card(col, "3D कैरेक्टर", R.drawable.ic_model)

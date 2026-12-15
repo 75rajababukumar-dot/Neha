@@ -285,26 +285,36 @@ class GeminiLiveClient(
                 JSONObject()
                     .put(
                         "action",
-                        prop("STRING", "back, home, recents, notifications, quick_settings, scroll_up, scroll_down, swipe_up, click_text")
+                        prop("STRING", "back, home, recents, notifications, quick_settings, scroll_up, scroll_down, swipe_up, click_text, type_text, press_enter")
                             .put(
                                 "enum",
-                                JSONArray(listOf("back", "home", "recents", "notifications", "quick_settings", "scroll_up", "scroll_down", "swipe_up", "click_text")),
+                                JSONArray(listOf("back", "home", "recents", "notifications", "quick_settings", "scroll_up", "scroll_down", "swipe_up", "click_text", "type_text", "press_enter")),
                             ),
                     )
-                    .put("text", prop("STRING", "Visible text/label to tap, only for click_text")),
+                    .put("text", prop("STRING", "Visible text/label to tap (click_text) or the words to type (type_text)")),
                 listOf("action"),
             ),
         )
         .put(
             fn(
                 "character_action",
-                "Make your own 3D body move on screen: walk around, run, jump, dance, spin, stop, or come back to the usual spot.",
+                "Make your own 3D body move: walk around, run, jump, dance, spin, sit down, stand up, go to your little house, stop, or come back to the usual spot.",
                 JSONObject().put(
                     "action",
-                    prop("STRING", "walk, run, jump, dance, spin, stop or come_back")
-                        .put("enum", JSONArray(listOf("walk", "run", "jump", "dance", "spin", "stop", "come_back"))),
+                    prop("STRING", "walk, run, jump, dance, spin, stop, come_back, sit, stand or go_house")
+                        .put("enum", JSONArray(listOf("walk", "run", "jump", "dance", "spin", "stop", "come_back", "sit", "stand", "go_house"))),
                 ),
                 listOf("action"),
+            ),
+        )
+        .put(
+            fn(
+                "youtube_search",
+                "Search YouTube and (by default) start playing the first result. Use this whenever the user wants to watch/listen to a song, video or anything on YouTube. Works even if YouTube is not open yet.",
+                JSONObject()
+                    .put("query", prop("STRING", "What to search for, e.g. the song name and artist"))
+                    .put("play", prop("BOOLEAN", "true = also play the first video (default)")),
+                listOf("query"),
             ),
         )
         .put(fn("read_screen_text", "Read all the text currently visible on the phone screen so you can read it aloud to the user."))

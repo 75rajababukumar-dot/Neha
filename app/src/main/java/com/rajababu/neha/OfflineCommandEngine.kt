@@ -153,6 +153,9 @@ class OfflineCommandEngine(private val ctx: Context) {
     private val motions = listOf(
         Motion("hide_overlay", listOf("छुप जाओ", "छिप जाओ", "छुप जा", "hide"), "ठीक है, छिप जाती हूँ। बुलाना हो तो ऐप खोल लेना।"),
         Motion("show_overlay", listOf("बाहर आओ", "सामने आओ", "दिखाई दो", "show"), "लो, आ गई!"),
+        Motion("go_house", listOf("घर जाओ", "घर चलो", "घर में जाओ", "अपने घर जाओ"), "ठीक है, अपने घर जा रही हूँ।"),
+        Motion("sit", listOf("बैठो", "बैठ जाओ", "बैठ जा", "बैठ", "sit"), "ठीक है, बैठ गई।"),
+        Motion("stand", listOf("खड़ी हो जाओ", "खड़े हो जाओ", "उठो", "खड़ी हो", "उठ जाओ", "stand"), "लो, खड़ी हो गई।"),
         Motion("come_back", listOf("वापस आओ", "यहाँ आओ", "यहां आओ", "इधर आओ"), "आ गई।"),
         Motion("run", listOf("दौड़ो", "दौड़", "भागो", "भाग", "run"), "देखो, दौड़ रही हूँ!"),
         Motion("jump", listOf("कूदो", "कूद", "उछलो", "jump"), "ये लो, कूद गई!"),

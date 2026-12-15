@@ -48,7 +48,8 @@ object Prefs {
         "gemini-3.1-flash-live-preview",
         "gemini-3.8-live",
     )
-    const val DEF_VOICE = "Aoede"
+    const val DEF_VOICE = "Leda"
+    private val OLD_VOICES = setOf("Aoede", "Kore")
     const val DEFAULT_MODEL_YAW = 270
 
     private const val FILE = "neha_secure_prefs"
@@ -90,7 +91,7 @@ object Prefs {
             apiKey = p.getString("api_key", "") ?: "",
             model = (p.getString("model", DEF_MODEL) ?: DEF_MODEL).trim().removePrefix("models/")
                 .let { if (it.isBlank() || it in OLD_MODELS) DEF_MODEL else it },
-            voice = p.getString("voice", DEF_VOICE)?.ifBlank { DEF_VOICE } ?: DEF_VOICE,
+            voice = (p.getString("voice", DEF_VOICE) ?: DEF_VOICE).let { if (it.isBlank() || it in OLD_VOICES) DEF_VOICE else it },
             modelUri = p.getString("model_uri", "") ?: "",
             fps = p.getInt("fps", 30),
             yaw = p.getInt("yaw", DEFAULT_MODEL_YAW),

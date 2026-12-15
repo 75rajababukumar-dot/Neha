@@ -29,6 +29,7 @@ class ToolExecutor(
             "perform_screen_action" -> screenAction(args.optString("action"), args.optString("text"))
             "read_screen_text" -> readScreen()
             "open_url" -> openUrl(args.optString("url"))
+            "youtube_search" -> youtubeSearch(args.optString("query"), args.optBoolean("play", true))
             "character_action" -> characterAction(args.optString("action"))
             else -> err("unknown tool $name")
         }
@@ -67,7 +68,7 @@ class ToolExecutor(
             latch.countDown()
         }
         latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
-        return if (done) ok("action" to action) else err("action must be walk, run, jump, dance, spin, stop or come_back")
+        return if (done) ok("action" to action) else err("action must be walk, run, jump, dance, spin, stop, come_back, sit, stand or go_house")
     }
 
     // ------------------------------------------------------------------ open_app
@@ -200,6 +201,8 @@ class ToolExecutor(
                 true
             }
             "click_text" -> svc.clickByText(text)
+            "type_text" -> svc.typeText(text)
+            "press_enter" -> svc.pressEnter()
             else -> return err("unknown action $action")
         }
         return if (done) ok("action" to action) else err("'$action' ho nahi paya")
@@ -209,6 +212,43 @@ class ToolExecutor(
         val svc = NehaAccessibilityService.instance ?: return err("Accessibility service chalu nahi hai")
         val t = svc.readScreenText()
         return if (t.isBlank()) err("screen par koi text nahi mila") else ok("text" to t)
+    }
+
+    /** Opens YouTube straight on the search results (no screen-tapping needed), then optionally plays the first video. */
+    private fun youtubeSearch(query: String, play: Boolean): JSONObject {
+        val q = query.trim()
+        if (q.isEmpty()) return err("query missing")
+        val pm = ctx.packageManager
+        val hasApp = try {
+            pm.getPackageInfo("com.google.android.youtube", 0)
+            true
+        } catch (e: Exception) {
+            false
+        }
+        try {
+            if (hasApp) {
+                launch(Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.youtube").putExtra("query", q))
+            } else {
+                launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))))
+            }
+        } catch (e: Exception) {
+            launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))))
+        }
+        val svc = NehaAccessibilityService.instance
+        if (play && svc != null) {
+            val labels = arrayOf("play video", "वीडियो चलाएं", "वीडियो चलाएँ")
+            var tries = 0
+            val attempt = object : Runnable {
+                override fun run() {
+                    tries++
+                    val done = svc.clickByText(*labels)
+                    if (!done && tries < 4) main.postDelayed(this, 1800)
+                    else if (!done) svc.tapFraction(0.5f, 0.34f) // last resort: first result thumbnail
+                }
+            }
+            main.postDelayed(attempt, 3200)
+        }
+        return ok("searching" to q, "autoplay" to (play && svc != null))
     }
 
     private fun openUrl(url: String): JSONObject {

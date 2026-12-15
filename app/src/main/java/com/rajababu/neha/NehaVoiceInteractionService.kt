@@ -23,6 +23,17 @@ class NehaVoiceInteractionSessionService : VoiceInteractionSessionService() {
 class NehaVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        // Home-button long press: show only the floating doll (no app) and start listening.
+        try {
+            if (android.provider.Settings.canDrawOverlays(context)) {
+                NehaCore.init(context)
+                if (NehaCore.begin()) {
+                    hide()
+                    return
+                }
+            }
+        } catch (_: Throwable) {
+        }
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(MainActivity.EXTRA_AUTO_LISTEN, true)
