@@ -87,6 +87,7 @@ class WakeWordService : Service() {
         instance = this
         createChannels()
         NehaCore.init(this)
+        BatteryAnnouncer.start(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -108,6 +109,7 @@ class WakeWordService : Service() {
 
     override fun onDestroy() {
         instance = null
+        BatteryAnnouncer.stop()
         main.removeCallbacksAndMessages(null)
         stopListening()
         OverlayManager.sync(this)

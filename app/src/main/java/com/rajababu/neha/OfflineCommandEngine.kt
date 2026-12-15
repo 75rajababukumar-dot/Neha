@@ -55,10 +55,6 @@ class OfflineCommandEngine(private val ctx: Context) {
         tryTimer(text)?.let { return it }
 
         // --- the 4 user-defined triggers ---
-        if (matches(text, s.unlockTrigger)) return handleUnlock(s)
-        if (matches(text, s.torchTrigger)) return handleTorch(s)
-        if (matches(text, s.batteryTrigger)) return Outcome(batterySpeech())
-        if (matches(text, s.timeTrigger)) return Outcome(timeSpeech())
 
         // --- character movement (walk / run / jump / dance / spin / stop) and floating window ---
         tryMotion(text)?.let { return it }

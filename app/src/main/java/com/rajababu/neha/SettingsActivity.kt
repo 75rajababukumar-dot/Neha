@@ -51,13 +51,6 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var s: NehaSettings
 
-    private lateinit var etTime: EditText
-    private lateinit var etBattery: EditText
-    private lateinit var etUnlock: EditText
-    private lateinit var etPin: EditText
-    private lateinit var etTorch: EditText
-    private lateinit var etTorchResp: EditText
-    private lateinit var cbTorch: CheckBox
     private lateinit var etMemory: EditText
     private lateinit var etKey: EditText
     private lateinit var etModel: EditText
@@ -66,9 +59,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var swFps: Switch
     private lateinit var btnYaw: Button
     private lateinit var swWake: Switch
-    private lateinit var swGoogleStt: Switch
     private lateinit var swOverlay: Switch
-    private lateinit var swDirect: Switch
+    private lateinit var etCallName: EditText
+    private lateinit var swBatLow: Switch
+    private lateinit var swBat50: Switch
+    private lateinit var swBat100: Switch
     private lateinit var btnOverlaySize: Button
 
     private class HealthRow(val dot: View, val status: TextView, val button: Button)
@@ -246,54 +241,35 @@ class SettingsActivity : AppCompatActivity() {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
         }
-        addHealthRow(hc, "pack", "हुक्म पहचानना (ऑफलाइन हिंदी)") { openSpeechPackSettings() }
         addHealthRow(hc, "tts", "हिंदी आवाज़ (नेहा के बोलने के लिए)") { installTtsVoice() }
 
-        // ---- offline triggers
-        val off = card(
-            col, "ऑफलाइन ट्रिगर शब्द", R.drawable.ic_mic,
-            "इंटरनेट के बिना काम करते हैं। एक से ज़्यादा शब्द कॉमा (,) से अलग करें।",
+        // ---- battery announcements
+        val bt = card(
+            col, "बैटरी की आवाज़ वाली सूचना", R.drawable.ic_battery,
+            "Neha खुद बोलकर बताएगी। जो नाम लिखेंगे, उसी नाम से बुलाएगी (जैसे: राजा बाबू)।",
         )
-        etTime = iconField(off, R.drawable.ic_clock, "समय बताने का शब्द (जैसे: टाइम, कितना बजा)", s.timeTrigger)
-        etBattery = iconField(off, R.drawable.ic_battery, "बैटरी % बताने का शब्द (जैसे: बैटरी, चार्ज)", s.batteryTrigger)
-        etUnlock = iconField(off, R.drawable.ic_lock, "अनलॉक शब्द (जैसे: लॉक खोलो)", s.unlockTrigger)
-        etPin = iconField(
-            off, R.drawable.ic_lock, "फोन का पिन (4–6 अंक)", s.pin,
-            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
-        )
-        etPin.filters = arrayOf(InputFilter.LengthFilter(6))
-        etTorch = iconField(off, R.drawable.ic_flash, "टॉर्च का शब्द (जैसे: टॉर्च)", s.torchTrigger)
-        etTorchResp = plainField(
-            off, "(वैकल्पिक) टॉर्च शब्द पर बोलने वाला जवाब", s.torchResponse,
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
-        )
-        cbTorch = CheckBox(this).apply {
-            text = "इस शब्द पर टॉर्च ऑन/ऑफ भी करो"
+        etCallName = iconField(bt, R.drawable.ic_person, "आपका नाम / बुलाने का नाम (जैसे: राजा बाबू)", s.callName)
+        swBatLow = Switch(this).apply {
+            text = "10% से कम होने पर एक बार बोले"
             setTextColor(Color.WHITE)
-            isChecked = s.torchToggle
-        }
-        off.addView(cbTorch)
-        swDirect = Switch(this).apply {
-            text = "Jarvis जैसा सुनना: माइक की आवाज़ सीधे Gemini को (इंटरनेट + API key हो तब)"
-            setTextColor(Color.WHITE)
-            isChecked = s.directLive
+            isChecked = s.batLow
             setPadding(0, dp(10), 0, 0)
         }
-        off.addView(swDirect)
-        swGoogleStt = Switch(this).apply {
-            text = "Google स्पीच इस्तेमाल करो (सिर्फ़ तब, जब फोन में हिंदी ऑफलाइन पैक हो)"
+        bt.addView(swBatLow)
+        swBat50 = Switch(this).apply {
+            text = "50% होने पर एक बार बोले"
             setTextColor(Color.WHITE)
-            isChecked = s.useGoogleStt
+            isChecked = s.bat50
             setPadding(0, dp(10), 0, 0)
-            setOnCheckedChangeListener { _, _ -> refreshHealth() }
         }
-        off.addView(swGoogleStt)
-        off.addView(
-            text(
-                "बिल्ट-इन ऑफलाइन: आज की तारीख/दिन, जोड़-घटाव-गुणा-भाग, \"7 बजे का अलार्म\", \"5 मिनट का टाइमर\", और नीचे लिखी आपकी निजी जानकारी।",
-                12f, 0x99FFFFFF.toInt(),
-            ).apply { setPadding(0, dp(8), 0, 0) },
-        )
+        bt.addView(swBat50)
+        swBat100 = Switch(this).apply {
+            text = "100% चार्ज होने पर एक बार बोले"
+            setTextColor(Color.WHITE)
+            isChecked = s.bat100
+            setPadding(0, dp(10), 0, 0)
+        }
+        bt.addView(swBat100)
 
         // ---- memory
         val mem = card(
@@ -467,11 +443,6 @@ class SettingsActivity : AppCompatActivity() {
         val bat = pm.isIgnoringBatteryOptimizations(packageName)
         setHealth("battery", bat, if (bat) "छूट मिली हुई है" else "सिस्टम सर्विस को बंद कर सकता है")
 
-        if (swGoogleStt.isChecked) {
-            checkSpeechPack()
-        } else {
-            setHealth("pack", true, "ऐप के अंदर वाला हिंदी मॉडल चल रहा है, कुछ डाउनलोड नहीं करना")
-        }
         checkTts()
     }
 
@@ -575,27 +546,17 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun readFields(silent: Boolean) {
-        s.timeTrigger = etTime.text.toString().ifBlank { Prefs.DEF_TIME }
-        s.batteryTrigger = etBattery.text.toString().ifBlank { Prefs.DEF_BATTERY }
-        s.unlockTrigger = etUnlock.text.toString().ifBlank { Prefs.DEF_UNLOCK }
-        s.torchTrigger = etTorch.text.toString().ifBlank { Prefs.DEF_TORCH }
-        s.torchResponse = etTorchResp.text.toString()
-        s.torchToggle = cbTorch.isChecked
         s.memory = etMemory.text.toString()
         s.apiKey = etKey.text.toString().trim()
         s.model = etModel.text.toString().trim().ifBlank { Prefs.DEF_MODEL }
         s.voice = etVoice.text.toString().trim().ifBlank { Prefs.DEF_VOICE }
         s.fps = if (swFps.isChecked) 60 else 30
         s.wakeEnabled = swWake.isChecked
-        s.useGoogleStt = swGoogleStt.isChecked
-        s.directLive = swDirect.isChecked
+        s.callName = etCallName.text.toString().trim()
+        s.batLow = swBatLow.isChecked
+        s.bat50 = swBat50.isChecked
+        s.bat100 = swBat100.isChecked
         s.overlayEnabled = swOverlay.isChecked
 
-        val pin = etPin.text.toString().trim()
-        if (pin.isEmpty() || Regex("\\d{4,6}").matches(pin)) {
-            s.pin = pin
-        } else if (!silent) {
-            Toast.makeText(this, "पिन 4 से 6 अंकों का होना चाहिए, पुराना पिन रखा गया", Toast.LENGTH_LONG).show()
-        }
     }
 }

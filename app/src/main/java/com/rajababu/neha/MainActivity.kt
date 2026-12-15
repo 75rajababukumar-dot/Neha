@@ -14,7 +14,9 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
-import android.webkit.WebView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -38,9 +40,8 @@ class MainActivity : AppCompatActivity(), UiSink {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var web: WebView
     private lateinit var micBtn: ImageButton
-    private var pageReady = false
+    private lateinit var status: TextView
     private var pendingAutoListen = false
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -55,7 +56,6 @@ class MainActivity : AppCompatActivity(), UiSink {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
         NehaCore.init(this)
         buildUi()
         requestAllPermissions()
@@ -73,19 +73,16 @@ class MainActivity : AppCompatActivity(), UiSink {
         super.onStart()
         NehaCore.activityStarted(this)
         NehaCore.addSink(this)
-        web.onResume()
-        if (pageReady) NehaCore.onPageReady(this)
     }
 
     override fun onResume() {
         super.onResume()
         ensureService()
-        if (pageReady) NehaCore.pushConfig()
+        status.text = defaultStatus()
     }
 
     override fun onStop() {
         NehaCore.removeSink(this)
-        web.onPause()
         NehaCore.activityStopped()
         super.onStop()
     }
@@ -93,26 +90,19 @@ class MainActivity : AppCompatActivity(), UiSink {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         NehaCore.removeSink(this)
-        web.destroy()
         super.onDestroy()
     }
 
-    // ------------------------------------------------------------------ UiSink
+    // ------------------------------------------------------------------ UiSink (the doll lives only in the floating window)
 
-    override fun js(code: String) {
-        if (!pageReady) return
-        web.post { try { web.evaluateJavascript(code, null) } catch (_: Throwable) {} }
-    }
-
-    override fun keepScreenOn(on: Boolean) {
-        runOnUiThread { web.keepScreenOn = on }
-    }
+    override fun js(code: String) {}
 
     override fun micActive(on: Boolean) {
-        runOnUiThread { (micBtn.background as? GradientDrawable)?.setColor(if (on) 0xFFFF2D55.toInt() else 0x33FFFFFF)
+        runOnUiThread {
+            (micBtn.background as? GradientDrawable)?.setColor(if (on) 0xFFFF2D55.toInt() else 0x33FFFFFF)
             micBtn.setColorFilter(Color.WHITE)
-            if (on) micBtn.animate().scaleX(1.18f).scaleY(1.18f).setDuration(200).start()
-            else micBtn.animate().scaleX(1f).scaleY(1f).setDuration(200).start()
+            micBtn.animate().scaleX(if (on) 1.18f else 1f).scaleY(if (on) 1.18f else 1f).setDuration(200).start()
+            status.text = if (on) "सुन रही हूँ…" else defaultStatus()
         }
     }
 
@@ -120,57 +110,80 @@ class MainActivity : AppCompatActivity(), UiSink {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun glassButton(icon: Int, size: Int): ImageButton = ImageButton(this).apply {
-        setImageResource(icon)
-        setColorFilter(Color.WHITE)
-        val pad = dp(size / 4)
-        setPadding(pad, pad, pad, pad)
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(0x33FFFFFF)
-            setStroke(dp(1), 0x66FFFFFF)
-        }
-        elevation = dp(6).toFloat()
+    private fun defaultStatus(): String =
+        if (Settings.canDrawOverlays(this)) "ऐप से बाहर जाइए, Neha होम स्क्रीन पर और दूसरे ऐप्स के ऊपर दिखेगी।"
+        else "Neha को दूसरे ऐप्स के ऊपर दिखाने के लिए नीचे की अनुमति दीजिए।"
+
+    private fun pill(label: String, color: Int, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        textSize = 16f
+        gravity = Gravity.CENTER
+        setPadding(dp(18), dp(14), dp(18), dp(14))
+        background = GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(color) }
+        setOnClickListener { onClick() }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun buildUi() {
-        val root = FrameLayout(this)
-        root.setBackgroundColor(0xFF05030D.toInt())
-
-        web = WebView(this)
-        web.setBackgroundColor(0xFF05030D.toInt())
-        WebAssets.setup(web, this) {
-            pageReady = true
-            NehaCore.onPageReady(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(0xFF0B0620.toInt())
+            setPadding(dp(24), dp(24), dp(24), dp(24))
         }
-        root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-
-        val settingsBtn = glassButton(R.drawable.ic_settings, 48)
-        settingsBtn.contentDescription = "Settings"
-        settingsBtn.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
-        val sLp = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END)
-        sLp.marginEnd = dp(16)
-        root.addView(settingsBtn, sLp)
-
-        micBtn = glassButton(R.drawable.ic_mic, 68)
-        micBtn.contentDescription = "Talk to Neha"
-        micBtn.setOnClickListener { NehaCore.toggle() }
-        val mLp = FrameLayout.LayoutParams(dp(68), dp(68), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        root.addView(micBtn, mLp)
-
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            sLp.topMargin = bars.top + dp(12)
-            mLp.bottomMargin = bars.bottom + dp(20)
-            settingsBtn.layoutParams = sLp
-            micBtn.layoutParams = mLp
-            insets
+        val logo = ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }
+        root.addView(logo, LinearLayout.LayoutParams(dp(110), dp(110)).apply { topMargin = dp(40) })
+        root.addView(TextView(this).apply {
+            text = "Neha"
+            setTextColor(Color.WHITE)
+            textSize = 30f
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
+        status = TextView(this).apply {
+            setTextColor(0xCCFFFFFF.toInt())
+            textSize = 14f
+            gravity = Gravity.CENTER
+            text = defaultStatus()
         }
+        root.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+
+        micBtn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_mic)
+            setColorFilter(Color.WHITE)
+            val pad = dp(20)
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x33FFFFFF); setStroke(dp(1), 0x66FFFFFF) }
+            contentDescription = "Talk to Neha"
+            setOnClickListener {
+                if (NehaCore.state != NehaCore.State.IDLE) NehaCore.endSession()
+                else {
+                    // Go to the home screen so the doll appears there, then listen.
+                    if (Settings.canDrawOverlays(this@MainActivity)) {
+                        moveTaskToBack(true)
+                        main.postDelayed({ NehaCore.begin() }, 500)
+                    } else NehaCore.begin()
+                }
+            }
+        }
+        root.addView(micBtn, LinearLayout.LayoutParams(dp(96), dp(96)).apply { topMargin = dp(36) })
+
+        root.addView(pill("दूसरे ऐप्स के ऊपर दिखाने की अनुमति", 0xFF2F7BFF.toInt()) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(40) })
+        root.addView(pill("Neha को बाहर बुलाओ / छुपाओ", 0xFF8A3D9E.toInt()) {
+            val st = Prefs.load(this)
+            st.overlayEnabled = !st.overlayEnabled
+            Prefs.save(this, st)
+            Toast.makeText(this, if (st.overlayEnabled) "ऐप से बाहर जाने पर Neha दिखेगी" else "Neha छुपी रहेगी", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        root.addView(pill("सेटिंग्स", 0xFF3A3552.toInt()) {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
         setContentView(root)
-        web.loadUrl(WebAssets.pageUrl(false))
     }
 
     // ------------------------------------------------------------------ permissions

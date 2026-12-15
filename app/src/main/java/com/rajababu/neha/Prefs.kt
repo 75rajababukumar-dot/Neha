@@ -26,6 +26,10 @@ data class NehaSettings(
     /** false = understand commands with the bundled Vosk Hindi model (no Google pack needed). */
     var useGoogleStt: Boolean = false,
     var directLive: Boolean = true,
+    var callName: String = "",
+    var batLow: Boolean = true,
+    var bat50: Boolean = true,
+    var bat100: Boolean = true,
     /** Show the floating Neha over other apps. */
     var overlayEnabled: Boolean = true,
     /** Width of the floating Neha window in dp. */
@@ -98,6 +102,10 @@ object Prefs {
             wakeEnabled = p.getBoolean("wake_enabled", true),
             useGoogleStt = p.getBoolean("use_google_stt", false),
             directLive = p.getBoolean("direct_live", true),
+            callName = p.getString("call_name", "") ?: "",
+            batLow = p.getBoolean("bat_low", true),
+            bat50 = p.getBoolean("bat_50", true),
+            bat100 = p.getBoolean("bat_100", true),
             overlayEnabled = p.getBoolean("overlay_enabled", true),
             overlaySize = p.getInt("overlay_size", 150),
         )
@@ -122,6 +130,10 @@ object Prefs {
             .putBoolean("wake_enabled", s.wakeEnabled)
             .putBoolean("use_google_stt", s.useGoogleStt)
             .putBoolean("direct_live", s.directLive)
+            .putString("call_name", s.callName)
+            .putBoolean("bat_low", s.batLow)
+            .putBoolean("bat_50", s.bat50)
+            .putBoolean("bat_100", s.bat100)
             .putBoolean("overlay_enabled", s.overlayEnabled)
             .putInt("overlay_size", s.overlaySize)
             .apply()

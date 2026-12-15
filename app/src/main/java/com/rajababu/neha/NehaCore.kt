@@ -415,6 +415,15 @@ object NehaCore {
 
     // ------------------------------------------------------------------ routing + offline replies
 
+    /** Speaks a short notice (e.g. battery) with her voice, unless a conversation is already running. */
+    fun announce(text: String) {
+        main.post {
+            if (!inited || state != State.IDLE) return@post
+            ensureMediaVolume()
+            tts.speak(text) {}
+        }
+    }
+
     private fun route(text: String) {
         caption(text, "user")
         val out = engine.handle(text)
