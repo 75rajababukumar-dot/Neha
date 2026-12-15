@@ -196,8 +196,8 @@ object OverlayManager : UiSink {
         }
     }
 
-    private fun screenW() = (app ?: return 0).resources.displayMetrics.widthPixels
-    private fun screenH() = (app ?: return 0).resources.displayMetrics.heightPixels
+    private fun screenW(): Int = app?.resources?.displayMetrics?.widthPixels ?: 0
+    private fun screenH(): Int = app?.resources?.displayMetrics?.heightPixels ?: 0
 
     private fun startWalk(run: Boolean) {
         stopWalk()
