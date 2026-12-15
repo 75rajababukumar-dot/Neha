@@ -67,6 +67,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnYaw: Button
     private lateinit var swWake: Switch
     private lateinit var swGoogleStt: Switch
+    private lateinit var swOverlay: Switch
+    private lateinit var btnOverlaySize: Button
 
     private class HealthRow(val dot: View, val status: TextView, val button: Button)
 
@@ -75,7 +77,7 @@ class SettingsActivity : AppCompatActivity() {
     private val micLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) openAppDetails()
         refreshHealth()
-        if (granted && s.wakeEnabled) WakeWordService.start(this)
+        if (granted) WakeWordService.start(this)
     }
 
     private val pickModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -100,6 +102,16 @@ class SettingsActivity : AppCompatActivity() {
         s = Prefs.load(this)
         setContentView(buildContent())
         updateModelLabels()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        NehaCore.activityStarted(this)
+    }
+
+    override fun onStop() {
+        NehaCore.activityStopped()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -323,6 +335,30 @@ class SettingsActivity : AppCompatActivity() {
         }
         m3.addView(swFps)
 
+        // ---- floating Neha
+        val ov = card(
+            col, "तैरती Neha (दूसरे ऐप्स के ऊपर)", R.drawable.ic_person,
+            "ऐप से बाहर निकलने या YouTube वगैरह खोलने पर छोटी 3D Neha स्क्रीन पर दिखती रहती है। उसे उंगली से खींचकर कहीं भी रखें; एक टैप = बात करना, देर तक दबाना = ऐप खोलना। \"चलो\", \"दौड़ो\", \"कूदो\", \"नाचो\", \"रुको\" बोलकर उसे घुमाइए।",
+        )
+        swOverlay = Switch(this).apply {
+            text = "बाहर भी दिखाओ"
+            setTextColor(Color.WHITE)
+            isChecked = s.overlayEnabled
+            setPadding(0, dp(10), 0, 0)
+        }
+        ov.addView(swOverlay)
+        btnOverlaySize = glassButton("") {
+            readFields(silent = true)
+            s.overlaySize = when {
+                s.overlaySize < 130 -> 150
+                s.overlaySize < 170 -> 200
+                else -> 110
+            }
+            Prefs.save(this, s)
+            updateModelLabels()
+        }
+        addButton(ov, btnOverlaySize)
+
         // ---- wake word
         val wk = card(col, "हैंड्स-फ्री वेक-वर्ड", R.drawable.ic_mic, "फोन से दूर से \"नेहा\" बोलिए, स्क्रीन जागेगी और Neha सुनने लगेगी।")
         swWake = Switch(this).apply {
@@ -337,7 +373,7 @@ class SettingsActivity : AppCompatActivity() {
                     if (ContextCompat.checkSelfPermission(this@SettingsActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         WakeWordService.start(this@SettingsActivity)
                     } else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                } else WakeWordService.stop(this@SettingsActivity)
+                } else WakeWordService.start(this@SettingsActivity) // keeps the floating Neha alive
             }
         }
         wk.addView(swWake)
@@ -519,6 +555,7 @@ class SettingsActivity : AppCompatActivity() {
         val custom = s.modelUri.isNotBlank()
         tvModel.text = if (custom) "चुना हुआ मॉडल: ${displayName(Uri.parse(s.modelUri))}" else "डिफ़ॉल्ट मॉडल (character.glb)"
         btnYaw.text = "मॉडल का रुख घुमाएँ (अभी ${s.yaw % 360}°)"
+        btnOverlaySize.text = "तैरती Neha का आकार बदलें (अभी ${s.overlaySize})"
     }
 
     private fun displayName(uri: Uri): String = try {
@@ -543,6 +580,7 @@ class SettingsActivity : AppCompatActivity() {
         s.fps = if (swFps.isChecked) 60 else 30
         s.wakeEnabled = swWake.isChecked
         s.useGoogleStt = swGoogleStt.isChecked
+        s.overlayEnabled = swOverlay.isChecked
 
         val pin = etPin.text.toString().trim()
         if (pin.isEmpty() || Regex("\\d{4,6}").matches(pin)) {

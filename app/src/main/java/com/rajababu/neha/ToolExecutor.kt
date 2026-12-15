@@ -16,6 +16,7 @@ import java.util.Locale
 class ToolExecutor(
     private val ctx: Context,
     private val onEmotion: (Emotion) -> Unit,
+    private val onCharacter: (String) -> Boolean = { false },
 ) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -28,6 +29,7 @@ class ToolExecutor(
             "perform_screen_action" -> screenAction(args.optString("action"), args.optString("text"))
             "read_screen_text" -> readScreen()
             "open_url" -> openUrl(args.optString("url"))
+            "character_action" -> characterAction(args.optString("action"))
             else -> err("unknown tool $name")
         }
     } catch (e: Exception) {
@@ -53,6 +55,19 @@ class ToolExecutor(
         val e = Emotion.from(a.optString("mood")) ?: return err("mood must be HAPPY, SAD, CRYING, ANGRY or SHY")
         main.post { onEmotion(e) }
         return ok("mood" to e.name)
+    }
+
+    // ------------------------------------------------------------------ character_action
+
+    private fun characterAction(action: String): JSONObject {
+        var done = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        main.post {
+            done = onCharacter(action)
+            latch.countDown()
+        }
+        latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return if (done) ok("action" to action) else err("action must be walk, run, jump, dance, spin, stop or come_back")
     }
 
     // ------------------------------------------------------------------ open_app

@@ -1,0 +1,368 @@
+package com.rajababu.neha
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.webkit.WebView
+import android.widget.FrameLayout
+import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.random.Random
+
+/**
+ * A small always-on-top window with the 3D Neha that stays visible over other apps.
+ *  - drag to move, tap to talk, long-press to open the full app
+ *  - "walk / run / jump" literally move the window around the screen
+ * It is shown whenever the full app is not on screen (and "Display over other apps" is granted).
+ */
+object OverlayManager : UiSink {
+    private val main = Handler(Looper.getMainLooper())
+
+    private var app: Context? = null
+    private var wm: WindowManager? = null
+    private var root: TouchLayout? = null
+    private var web: WebView? = null
+    private var lp: WindowManager.LayoutParams? = null
+    private var pageReady = false
+    private var shown = false
+    private var sessionActive = false
+
+    private var posX = -1
+    private var posY = -1
+
+    private var walking = false
+    private var walkAnim: ValueAnimator? = null
+    private var hopAnim: ValueAnimator? = null
+
+    // ------------------------------------------------------------------ visibility
+
+    fun setSession(active: Boolean) {
+        sessionActive = active
+        sync()
+    }
+
+    fun sync(ctx: Context? = null) {
+        if (ctx != null && app == null) app = ctx.applicationContext
+        main.post {
+            val c = app ?: return@post
+            val wanted = !NehaCore.appVisible() &&
+                Settings.canDrawOverlays(c) &&
+                (Prefs.load(c).overlayEnabled || sessionActive)
+            if (wanted) show(c) else hide()
+        }
+    }
+
+    private fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
+
+    private fun show(c: Context) {
+        if (shown) return
+        try {
+            val manager = c.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            wm = manager
+            val dm = c.resources.displayMetrics
+            val w = dp(c, Prefs.load(c).overlaySize.coerceIn(90, 260))
+            val h = (w * 1.45f).toInt()
+
+            val webView = WebView(c)
+            webView.setBackgroundColor(Color.TRANSPARENT)
+            webView.isVerticalScrollBarEnabled = false
+            webView.isHorizontalScrollBarEnabled = false
+            WebAssets.setup(webView, c) {
+                pageReady = true
+                NehaCore.onPageReady(this)
+            }
+
+            val layout = TouchLayout(c)
+            layout.addView(webView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+            val params = WindowManager.LayoutParams(
+                w, h,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT,
+            )
+            params.gravity = Gravity.TOP or Gravity.START
+            params.x = if (posX >= 0) posX else dm.widthPixels - w - dp(c, 6)
+            params.y = if (posY >= 0) posY else (dm.heightPixels * 0.52f).toInt()
+
+            layout.onTap = { NehaCore.toggle() }
+            layout.onLong = {
+                try {
+                    c.startActivity(
+                        Intent(c, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    )
+                } catch (_: Exception) {
+                }
+            }
+            layout.onDragStart = { stopWalk() }
+            layout.onDrag = { dx, dy ->
+                val p = lp
+                if (p != null) {
+                    p.x = (p.x + dx).coerceIn(0, max(0, dm.widthPixels - p.width))
+                    p.y = (p.y + dy).coerceIn(0, max(0, dm.heightPixels - p.height))
+                    posX = p.x
+                    posY = p.y
+                    push()
+                }
+            }
+
+            layout.alpha = 0f
+            layout.scaleX = 0.3f
+            layout.scaleY = 0.3f
+            manager.addView(layout, params)
+            layout.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(OvershootInterpolator(1.2f)).start()
+
+            root = layout
+            web = webView
+            lp = params
+            shown = true
+            pageReady = false
+            NehaCore.addSink(this)
+            webView.loadUrl(WebAssets.pageUrl(true))
+        } catch (e: Exception) {
+            android.util.Log.e("NehaOverlay", "show failed", e)
+            hide()
+        }
+    }
+
+    private fun hide() {
+        if (!shown && root == null) return
+        stopWalk()
+        hopAnim?.cancel()
+        NehaCore.removeSink(this)
+        try {
+            root?.let { wm?.removeView(it) }
+        } catch (_: Exception) {
+        }
+        try {
+            web?.destroy()
+        } catch (_: Exception) {
+        }
+        root = null
+        web = null
+        lp = null
+        shown = false
+        pageReady = false
+    }
+
+    private fun push() {
+        val r = root ?: return
+        val p = lp ?: return
+        try {
+            wm?.updateViewLayout(r, p)
+        } catch (_: Exception) {
+        }
+    }
+
+    // ------------------------------------------------------------------ UiSink
+
+    override fun js(code: String) {
+        val w = web ?: return
+        if (!pageReady) return
+        w.post { w.evaluateJavascript(code, null) }
+    }
+
+    // ------------------------------------------------------------------ movement
+
+    fun action(a: String) {
+        main.post {
+            if (!shown) return@post
+            when (a) {
+                "walk" -> startWalk(false)
+                "run" -> startWalk(true)
+                "stop" -> stopWalk()
+                "come_back" -> goHome()
+                "jump" -> hop()
+            }
+        }
+    }
+
+    private fun screenW() = (app ?: return 0).resources.displayMetrics.widthPixels
+    private fun screenH() = (app ?: return 0).resources.displayMetrics.heightPixels
+
+    private fun startWalk(run: Boolean) {
+        stopWalk()
+        walking = true
+        nextLeg(run, 5)
+    }
+
+    private fun nextLeg(run: Boolean, left: Int) {
+        val p = lp
+        val c = app
+        if (!walking || left <= 0 || p == null || c == null || !shown) {
+            finishWalk()
+            return
+        }
+        val maxX = max(0, screenW() - p.width)
+        val maxY = max(0, screenH() - p.height)
+        val tx = Random.nextInt(0, maxX + 1)
+        val ty = Random.nextInt((maxY * 0.12f).toInt(), maxY + 1)
+        val sx = p.x
+        val sy = p.y
+        val dist = hypot((tx - sx).toDouble(), (ty - sy).toDouble()).toFloat()
+        val speed = dp(c, if (run) 430 else 190).toFloat() // px per second
+        val dur = (dist / speed * 1000f).toLong().coerceIn(600L, 7000L)
+        val dir = if (tx >= sx) 1 else -1
+        js("NehaUI.setWalk($dir, ${if (run) 1.8 else 1.0})")
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        anim.duration = dur
+        anim.interpolator = LinearInterpolator()
+        anim.addUpdateListener {
+            val f = it.animatedFraction
+            p.x = (sx + (tx - sx) * f).toInt()
+            p.y = (sy + (ty - sy) * f).toInt()
+            posX = p.x
+            posY = p.y
+            push()
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (!cancelled && walking) nextLeg(run, left - 1) else if (!walking) finishWalk()
+            }
+        })
+        walkAnim = anim
+        anim.start()
+    }
+
+    private fun finishWalk() {
+        walking = false
+        walkAnim = null
+        js("NehaUI.setWalk(0, 0)")
+    }
+
+    private fun stopWalk() {
+        walking = false
+        walkAnim?.cancel()
+        walkAnim = null
+        js("NehaUI.setWalk(0, 0)")
+    }
+
+    private fun goHome() {
+        val p = lp ?: return
+        val c = app ?: return
+        stopWalk()
+        val tx = screenW() - p.width - dp(c, 6)
+        val ty = (screenH() * 0.52f).toInt()
+        val sx = p.x
+        val sy = p.y
+        js("NehaUI.setWalk(${if (tx >= sx) 1 else -1}, 1.4)")
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1100
+            addUpdateListener {
+                val f = it.animatedFraction
+                p.x = (sx + (tx - sx) * f).toInt()
+                p.y = (sy + (ty - sy) * f).toInt()
+                posX = p.x
+                posY = p.y
+                push()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    js("NehaUI.setWalk(0, 0)")
+                }
+            })
+            start()
+        }
+    }
+
+    private fun hop() {
+        val p = lp ?: return
+        val c = app ?: return
+        hopAnim?.cancel()
+        val baseY = p.y
+        val height = dp(c, 70)
+        hopAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1200
+            addUpdateListener {
+                // two hops
+                val f = it.animatedFraction
+                val h = abs(kotlin.math.sin(f * Math.PI * 2)).toFloat() * height
+                p.y = max(0, baseY - h.toInt())
+                push()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    p.y = baseY
+                    push()
+                }
+            })
+            start()
+        }
+    }
+
+    // ------------------------------------------------------------------ touch handling
+
+    private class TouchLayout(c: Context) : FrameLayout(c) {
+        var onTap: () -> Unit = {}
+        var onLong: () -> Unit = {}
+        var onDragStart: () -> Unit = {}
+        var onDrag: (Int, Int) -> Unit = { _, _ -> }
+
+        private val slop = ViewConfiguration.get(c).scaledTouchSlop
+        private var downX = 0f
+        private var downY = 0f
+        private var lastX = 0f
+        private var lastY = 0f
+        private var downT = 0L
+        private var dragging = false
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX
+                    downY = e.rawY
+                    lastX = e.rawX
+                    lastY = e.rawY
+                    downT = e.eventTime
+                    dragging = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!dragging && hypot(e.rawX - downX, e.rawY - downY) > slop * 1.5f) {
+                        dragging = true
+                        onDragStart()
+                    }
+                    if (dragging) {
+                        onDrag((e.rawX - lastX).toInt(), (e.rawY - lastY).toInt())
+                        lastX = e.rawX
+                        lastY = e.rawY
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!dragging) {
+                        if (e.eventTime - downT > 650) onLong() else onTap()
+                        performClick()
+                    }
+                }
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean = super.performClick()
+    }
+}

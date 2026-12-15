@@ -25,6 +25,10 @@ data class NehaSettings(
     var wakeEnabled: Boolean = true,
     /** false = understand commands with the bundled Vosk Hindi model (no Google pack needed). */
     var useGoogleStt: Boolean = false,
+    /** Show the floating Neha over other apps. */
+    var overlayEnabled: Boolean = true,
+    /** Width of the floating Neha window in dp. */
+    var overlaySize: Int = 150,
 )
 
 /** All settings live in EncryptedSharedPreferences (AES-256), falling back to plain prefs only if the Keystore fails. */
@@ -91,6 +95,8 @@ object Prefs {
             yaw = p.getInt("yaw", DEFAULT_MODEL_YAW),
             wakeEnabled = p.getBoolean("wake_enabled", true),
             useGoogleStt = p.getBoolean("use_google_stt", false),
+            overlayEnabled = p.getBoolean("overlay_enabled", true),
+            overlaySize = p.getInt("overlay_size", 150),
         )
     }
 
@@ -112,6 +118,8 @@ object Prefs {
             .putInt("yaw", s.yaw)
             .putBoolean("wake_enabled", s.wakeEnabled)
             .putBoolean("use_google_stt", s.useGoogleStt)
+            .putBoolean("overlay_enabled", s.overlayEnabled)
+            .putInt("overlay_size", s.overlaySize)
             .apply()
     }
 }

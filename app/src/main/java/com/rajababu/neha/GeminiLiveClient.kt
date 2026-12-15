@@ -295,6 +295,18 @@ class GeminiLiveClient(
                 listOf("action"),
             ),
         )
+        .put(
+            fn(
+                "character_action",
+                "Make your own 3D body move on screen: walk around, run, jump, dance, spin, stop, or come back to the usual spot.",
+                JSONObject().put(
+                    "action",
+                    prop("STRING", "walk, run, jump, dance, spin, stop or come_back")
+                        .put("enum", JSONArray(listOf("walk", "run", "jump", "dance", "spin", "stop", "come_back"))),
+                ),
+                listOf("action"),
+            ),
+        )
         .put(fn("read_screen_text", "Read all the text currently visible on the phone screen so you can read it aloud to the user."))
         .put(
             fn(
@@ -381,7 +393,7 @@ class PcmPlayer(private val onAmplitude: (Float) -> Unit) {
         track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
             )

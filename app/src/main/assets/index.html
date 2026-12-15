@@ -20,13 +20,12 @@
   #chip { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 18px); left: 16px; padding: 7px 14px;
     border-radius: 999px; font-size: 13px; letter-spacing: .06em; font-weight: 600;
     background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.22);
-    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
     box-shadow: 0 0 18px color-mix(in srgb, var(--glow) 55%, transparent); transition: box-shadow .8s; }
   #caption { position: fixed; left: 14px; right: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 108px);
     min-height: 0; max-height: 34vh; overflow: hidden; padding: 0; border-radius: 20px; font-size: 17px; line-height: 1.45;
     text-align: center; opacity: 0; transform: translateY(8px); transition: opacity .35s, transform .35s;
-    background: rgba(12,8,28,.55); border: 1px solid rgba(255,255,255,.16);
-    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+    background: rgba(12,8,28,.82); border: 1px solid rgba(255,255,255,.16);
+    }
   #caption.show { opacity: 1; transform: none; padding: 12px 16px; }
   #caption .who { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; opacity: .6; margin-bottom: 3px; }
   #caption.user { color: #cfe3ff; }
@@ -36,13 +35,19 @@
   #loading.hide { opacity: 0; }
   #bar { width: 160px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.15); overflow: hidden; }
   #bar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--glow2), var(--glow)); }
+  html.overlay, html.overlay body { background: transparent !important; }
+  body.overlay #vignette, body.overlay #chip, body.overlay #loading { display: none !important; }
+  body.overlay canvas#c { pointer-events: none; }
+  body.overlay #caption { left: 4px; right: 4px; bottom: 2px; font-size: 11px; max-height: 38%; border-radius: 10px; }
+  body.overlay #caption.show { padding: 4px 8px; }
+  body.overlay #caption .who { display: none; }
   #err { position: fixed; left: 16px; right: 16px; top: 40%; text-align: center; font-size: 14px; color: #ffb3b3; display: none; }
 </style>
 
 <!-- Classic script: gives Kotlin a safe NehaUI immediately; calls made before the 3D module is ready are replayed. -->
 <script>
   window.NehaUI = { _q: [] };
-  ['configure', 'setEmotion', 'setState', 'setAmp', 'setCaption'].forEach(function (n) {
+  ['configure', 'setEmotion', 'setState', 'setAmp', 'setCaption', 'action', 'setWalk'].forEach(function (n) {
     window.NehaUI[n] = function () { window.NehaUI._q.push([n, Array.prototype.slice.call(arguments)]); };
   });
   window.addEventListener('error', function (e) {
@@ -57,6 +62,7 @@
 </script>
 </head>
 <body>
+<script>if (/[?&]mode=overlay/.test(location.search)) { document.body.classList.add('overlay'); document.documentElement.classList.add('overlay'); }</script>
 <canvas id="c"></canvas>
 <div id="vignette"></div>
 <div id="chip">😊 HAPPY</div>
@@ -99,15 +105,18 @@ const EMO = {
             morph: { smile: .45, frown: 0, browUp: .3, browDown: 0, blink: .2, squint: .2 } },
 };
 
+const OV = /[?&]mode=overlay/.test(location.search);
 /* ---------------- state ---------------- */
 const cfg = { model: '', fallback: '', fps: 30, yaw: 270, isDefault: true };
 const st = { emotion: 'HAPPY', state: 'idle', amp: 0, ampT: 0, ampSmooth: 0 };
+// movement: mv = walking intensity (0..1.8), dir = facing/travel direction (-1 left, +1 right)
+const mv = { dir: 0, speed: 0, cur: 0, face: 0, phase: 0, x: 0, auto: null, fx: null, fxT: 0, lastEvt: 0 };
 const $ = id => document.getElementById(id);
 
 /* ---------------- renderer / scene ---------------- */
 const canvas = $('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !OV, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, OV ? 1.5 : 1.75));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.setClearColor(0x000000, 0);
@@ -120,6 +129,7 @@ scene.environmentIntensity = 0.55;
 const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 50);
 const CAM_TARGET = new THREE.Vector3(0, 1.0, 0);
 camera.position.set(0, 1.25, 4.0);
+if (OV) camera.position.set(0, 0.95, 3.6);
 
 const controls = new OrbitControls(camera, canvas);
 controls.target.copy(CAM_TARGET);
@@ -133,6 +143,7 @@ controls.maxPolarAngle = Math.PI * 0.62;
 controls.minAzimuthAngle = -Math.PI * 0.45;
 controls.maxAzimuthAngle = Math.PI * 0.45;
 controls.rotateSpeed = 0.7;
+controls.enabled = !OV;
 controls.update();
 
 /* studio lighting */
@@ -152,16 +163,16 @@ function radialTexture() {
 }
 const ringMat = new THREE.MeshBasicMaterial({ color: EMO.HAPPY.ring, transparent: true, opacity: 0.95, toneMapped: false });
 const ring = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.022, 16, 160), ringMat);
-ring.position.set(0, 1.0, -0.75); scene.add(ring);
+ring.position.set(0, 1.0, -0.75); if (!OV) scene.add(ring);
 const ring2Mat = new THREE.MeshBasicMaterial({ color: EMO.HAPPY.ring, transparent: true, opacity: 0.35, toneMapped: false });
 const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.36, 0.008, 8, 160), ring2Mat);
-ring2.position.copy(ring.position); scene.add(ring2);
+ring2.position.copy(ring.position); if (!OV) scene.add(ring2);
 const haloMat = new THREE.SpriteMaterial({ map: radialTexture(), color: EMO.HAPPY.ring, transparent: true, opacity: 0.45,
   blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-const halo = new THREE.Sprite(haloMat); halo.scale.set(4.2, 4.2, 1); halo.position.set(0, 1.0, -0.9); scene.add(halo);
+const halo = new THREE.Sprite(haloMat); halo.scale.set(4.2, 4.2, 1); halo.position.set(0, 1.0, -0.9); if (!OV) scene.add(halo);
 
 /* floating particles */
-const PN = 160;
+const PN = OV ? 0 : 90;
 const pPos = new Float32Array(PN * 3), pSpd = new Float32Array(PN);
 for (let i = 0; i < PN; i++) {
   pPos[i * 3] = (Math.random() - 0.5) * 7; pPos[i * 3 + 1] = Math.random() * 4 - 0.3; pPos[i * 3 + 2] = -1.5 - Math.random() * 3;
@@ -170,7 +181,7 @@ for (let i = 0; i < PN; i++) {
 const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
 const pMat = new THREE.PointsMaterial({ size: 0.045, map: radialTexture(), transparent: true, opacity: 0.75, depthWrite: false,
   blending: THREE.AdditiveBlending, color: 0xffd6ec, toneMapped: false, sizeAttenuation: true });
-scene.add(new THREE.Points(pGeo, pMat));
+if (!OV) scene.add(new THREE.Points(pGeo, pMat));
 const particles = pGeo.getAttribute('position');
 
 /* ---------------- character rig ---------------- */
@@ -204,6 +215,19 @@ function disposeModel() {
   morphMeshes = []; faceGroup = null; mouthMesh = null; tearSprites = []; hasJawMorph = false;
 }
 
+function shrinkTexture(tex, maxS) {
+  try {
+    const img = tex.image;
+    if (!img || !img.width || Math.max(img.width, img.height) <= maxS) return;
+    const k = maxS / Math.max(img.width, img.height);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    if (img.close) img.close();
+    tex.image = c; tex.generateMipmaps = true; tex.needsUpdate = true;
+  } catch (e) { console.log('shrink: ' + e); }
+}
+
 function loadModel(url, isFallback) {
   loadedUrl = url;
   $('loading').classList.remove('hide');
@@ -214,7 +238,7 @@ function loadModel(url, isFallback) {
     model.traverse(o => {
       if (o.isMesh) {
         o.frustumCulled = false;
-        if (o.material && o.material.map) o.material.map.anisotropy = 4;
+        if (o.material && o.material.map) { o.material.map.anisotropy = 2; shrinkTexture(o.material.map, OV ? 512 : 1024); }
         if (o.morphTargetDictionary && o.morphTargetInfluences) morphMeshes.push(o);
       }
     });
@@ -387,7 +411,9 @@ const tmpC = new THREE.Color();
 function frame(nowMs) {
   requestAnimationFrame(frame);
   if (document.hidden) return;
-  const interval = 1000 / (cfg.fps >= 60 ? 60 : 30);
+  const busy = st.state !== 'idle' || mv.speed > 0 || mv.fx || (nowMs - mv.lastEvt < 2500) || nowMs - st.ampT < 600;
+  const fps = busy ? (cfg.fps >= 60 && !OV ? 60 : 30) : 15;     // idle: 15 fps, saves battery + removes lag
+  const interval = 1000 / fps;
   if (nowMs - lastDraw < interval - 2) return;
   lastDraw = nowMs;
 
@@ -421,6 +447,36 @@ function frame(nowMs) {
   rig.rotation.set(pose.pitch, pose.away + tremble * 2, pose.roll, 'YXZ');
   rig.position.y = PIVOT_Y + pose.droop + bounce * proc + sob * 0.5;
   rig.position.x = tremble;
+
+  // ---- walking / running / jumping / spinning / dancing
+  mv.cur += (mv.speed - mv.cur) * (1 - Math.exp(-dt * 6));
+  let wob = 0, lean = 0, hop = 0, spin = 0, sway = 0;
+  if (mv.auto) {                                    // scripted in-scene walk (full-screen mode only)
+    const A = mv.auto; A.t += dt;
+    const u = Math.min(1, A.t / A.dur);
+    const nx = A.x0 + (A.x1 - A.x0) * (u * u * (3 - 2 * u));
+    mv.dir = Math.sign(nx - mv.x) || mv.dir; mv.x = nx;
+    mv.speed = u < 1 ? A.speed : 0;
+    if (u >= 1) { if (A.next) A.next(); else mv.auto = null; }
+  } else if (OV) { mv.x += (0 - mv.x) * (1 - Math.exp(-dt * 6)); }
+  if (mv.cur > 0.02) {
+    mv.phase += dt * 7.5 * mv.cur;
+    hop += Math.abs(Math.sin(mv.phase)) * 0.045 * Math.min(1.4, mv.cur);
+    wob = Math.sin(mv.phase) * 0.07 * Math.min(1.4, mv.cur);
+    lean = 0.06 * mv.cur;
+  }
+  if (mv.dir !== 0) mv.face += (mv.dir * 0.9 - mv.face) * (1 - Math.exp(-dt * 8));
+  else mv.face += (0 - mv.face) * (1 - Math.exp(-dt * 5));
+  if (mv.fx) {
+    mv.fxT += dt; const f = mv.fx, p = mv.fxT / f.dur;
+    if (p >= 1) { mv.fx = null; }
+    else if (f.kind === 'jump') { hop += Math.sin(p * Math.PI) * 0.45; }
+    else if (f.kind === 'spin') { spin = p * Math.PI * 2; hop += Math.sin(p * Math.PI) * 0.08; }
+    else if (f.kind === 'dance') { sway = Math.sin(mv.fxT * 9) * 0.22; hop += Math.abs(Math.sin(mv.fxT * 9)) * 0.06; wob += Math.sin(mv.fxT * 4.5) * 0.12; spin = Math.sin(mv.fxT * 3) * 0.6; }
+  }
+  rig.position.x = tremble + mv.x;
+  rig.position.y += hop;
+  rig.rotation.set(pose.pitch + lean, pose.away + tremble * 2 + mv.face + spin + sway, pose.roll + wob, 'YXZ');
 
   // squash & stretch: talking + breathing (the "jaw" for models without a face rig)
   const sy = 1 + breath * 0.006 + amp * 0.018, sx = 1 - amp * 0.007 - breath * 0.003;
@@ -458,19 +514,19 @@ function frame(nowMs) {
   ringMat.color.copy(pose.ring); ring2Mat.color.copy(pose.ring); haloMat.color.copy(pose.ring);
   rimL.color.copy(pose.rim);
   const pulse = 1 + 0.025 * Math.sin(t * 2.2) + amp * 0.07 + (st.state === 'listening' ? 0.02 * Math.sin(t * 5) : 0);
-  ring.scale.setScalar(pulse); ring2.scale.setScalar(1 + (pulse - 1) * 0.6);
-  ring.rotation.z = t * 0.12; ring2.rotation.z = -t * 0.08;
-  haloMat.opacity = 0.35 + 0.15 * Math.sin(t * 1.3) + amp * 0.25;
+  if (!OV) { ring.scale.setScalar(pulse); ring2.scale.setScalar(1 + (pulse - 1) * 0.6);
+    ring.rotation.z = t * 0.12; ring2.rotation.z = -t * 0.08; ring.position.x = ring2.position.x = halo.position.x = mv.x; }
+  if (!OV) haloMat.opacity = 0.35 + 0.15 * Math.sin(t * 1.3) + amp * 0.25;
 
   // particles drift upward (slower when sad)
   const sp = (st.emotion === 'SAD' || st.emotion === 'CRYING') ? 0.5 : 1;
-  for (let i = 0; i < PN; i++) {
+  if (PN) for (let i = 0; i < PN; i++) {
     let y = particles.getY(i) + pSpd[i] * dt * sp; if (y > 3.9) y = -0.3;
     particles.setY(i, y); particles.setX(i, particles.getX(i) + Math.sin(t * 0.4 + i) * 0.0008);
   }
-  particles.needsUpdate = true;
+  if (PN) particles.needsUpdate = true;
 
-  controls.update();
+  if (!OV) controls.update();
   renderer.render(scene, camera);
 }
 
@@ -480,7 +536,7 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   // keep the whole figure in frame on narrow portrait screens
-  camera.fov = w / h < 0.6 ? 40 : 34;
+  camera.fov = OV ? 36 : (w / h < 0.6 ? 40 : 34);
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
@@ -520,6 +576,23 @@ const api = {
   setState(s) { st.state = s; },
   setAmp(a) { st.amp = Math.max(0, Math.min(1, +a || 0)); st.ampT = performance.now(); },
   setCaption,
+  setWalk(dir, speed) { mv.lastEvt = performance.now(); mv.auto = null; mv.dir = +dir || 0; mv.speed = Math.max(0, +speed || 0); },
+  action(name) {
+    mv.lastEvt = performance.now(); name = String(name);
+    const halfW = () => { const d = camera.position.distanceTo(CAM_TARGET); return Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * d * camera.aspect; };
+    const go = (x1, speed, next) => { mv.auto = { x0: mv.x, x1, t: 0, dur: Math.max(0.6, Math.abs(x1 - mv.x) / (0.55 * speed)), speed, next }; };
+    if (name === 'stop') { mv.auto = null; mv.speed = 0; mv.dir = 0; mv.fx = null; return; }
+    if (name === 'jump' || name === 'spin' || name === 'dance') { mv.fx = { kind: name, dur: name === 'dance' ? 4.5 : name === 'spin' ? 1.2 : 0.8 }; mv.fxT = 0; return; }
+    if (OV) return;                                   // in the floating window the native window itself moves
+    const A = halfW() * 0.32;
+    if (name === 'come_back') { go(0, 1, () => { mv.auto = null; mv.speed = 0; mv.dir = 0; }); return; }
+    if (name === 'walk' || name === 'run') {
+      const sp = name === 'run' ? 1.8 : 1, n = { i: 0 };
+      const legs = [A, -A, A * 0.5, -A * 0.6, 0];
+      const step = () => { if (n.i >= legs.length) { mv.auto = null; mv.speed = 0; mv.dir = 0; return; } go(legs[n.i++], sp, step); };
+      step();
+    }
+  },
 };
 const queued = window.NehaUI._q;
 window.NehaUI = api;

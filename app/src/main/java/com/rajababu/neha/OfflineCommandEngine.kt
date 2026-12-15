@@ -26,7 +26,7 @@ import kotlin.math.floor
 class OfflineCommandEngine(private val ctx: Context) {
 
     /** [speech] is spoken with offline Hindi TTS. [unlock] asks the activity to run the PIN-unlock flow. */
-    data class Outcome(val speech: String, val unlock: Boolean = false)
+    data class Outcome(val speech: String, val unlock: Boolean = false, val action: String? = null)
 
     private val cameraManager = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val torchId: String? = findTorchCamera()
@@ -59,6 +59,9 @@ class OfflineCommandEngine(private val ctx: Context) {
         if (matches(text, s.torchTrigger)) return handleTorch(s)
         if (matches(text, s.batteryTrigger)) return Outcome(batterySpeech())
         if (matches(text, s.timeTrigger)) return Outcome(timeSpeech())
+
+        // --- character movement (walk / run / jump / dance / spin / stop) and floating window ---
+        tryMotion(text)?.let { return it }
 
         // --- personal memory ---
         memoryAnswer(text, s.memory)?.let { return Outcome(it) }
@@ -141,6 +144,32 @@ class OfflineCommandEngine(private val ctx: Context) {
             else -> "रात"
         }
         return if (min == 0) "अभी $period के $h12 बजे हैं।" else "अभी $period के $h12 बजकर $min मिनट हुए हैं।"
+    }
+
+    // ------------------------------------------------------------------ character movement
+
+    private class Motion(val action: String, val words: List<String>, val reply: String)
+
+    private val motions = listOf(
+        Motion("hide_overlay", listOf("छुप जाओ", "छिप जाओ", "छुप जा", "hide"), "ठीक है, छिप जाती हूँ। बुलाना हो तो ऐप खोल लेना।"),
+        Motion("show_overlay", listOf("बाहर आओ", "सामने आओ", "दिखाई दो", "show"), "लो, आ गई!"),
+        Motion("come_back", listOf("वापस आओ", "यहाँ आओ", "यहां आओ", "इधर आओ"), "आ गई।"),
+        Motion("run", listOf("दौड़ो", "दौड़", "भागो", "भाग", "run"), "देखो, दौड़ रही हूँ!"),
+        Motion("jump", listOf("कूदो", "कूद", "उछलो", "jump"), "ये लो, कूद गई!"),
+        Motion("dance", listOf("नाचो", "नाच", "डांस", "dance"), "लो, नाच रही हूँ!"),
+        Motion("spin", listOf("गोल घूमो", "घूम जाओ", "चक्कर लगाओ", "घूमो", "spin"), "घूम रही हूँ!"),
+        Motion("stop", listOf("रुको", "रुक जाओ", "रुक", "ठहरो", "stop"), "रुक गई।"),
+        Motion("walk", listOf("चलो", "चल", "टहलो", "टहल", "walk"), "ठीक है, टहल रही हूँ।"),
+    )
+
+    /** Only short phrases count ("नेहा चलो"), so "चलो यूट्यूब खोलो" still goes to the app command. */
+    private fun tryMotion(t: String): Outcome? {
+        if (t.split(' ').size > 3) return null
+        val padded = " $t "
+        for (m in motions) {
+            if (m.words.any { padded.contains(" $it ") }) return Outcome(m.reply, action = m.action)
+        }
+        return null
     }
 
     // ------------------------------------------------------------------ date / day

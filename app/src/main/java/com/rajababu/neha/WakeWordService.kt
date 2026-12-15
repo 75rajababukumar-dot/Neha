@@ -14,19 +14,19 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
-import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
 
 /**
- * START_STICKY foreground service that keeps an offline Vosk keyword spotter running and
- * launches Neha when she hears "नेहा / Neha". The mic is released whenever the user pauses
- * listening from the notification or while MainActivity has an active conversation.
+ * START_STICKY foreground service. It keeps the app process alive (so the floating Neha and the
+ * conversation keep working with the app closed) and, if enabled, runs an offline Vosk keyword
+ * spotter for "नेहा / Neha". The mic is released while a conversation is active or when paused.
  */
 class WakeWordService : Service() {
 
@@ -34,8 +34,6 @@ class WakeWordService : Service() {
         const val ACTION_START = "com.rajababu.neha.action.START"
         const val ACTION_STOP = "com.rajababu.neha.action.STOP"
         const val ACTION_TOGGLE_PAUSE = "com.rajababu.neha.action.TOGGLE_PAUSE"
-        const val ACTION_SESSION_START = "com.rajababu.neha.action.SESSION_START"
-        const val ACTION_SESSION_END = "com.rajababu.neha.action.SESSION_END"
 
         private const val CHANNEL_WAKE = "neha_wake"
         private const val CHANNEL_ALERT = "neha_alert"
@@ -44,8 +42,10 @@ class WakeWordService : Service() {
         private const val TAG = "NehaWake"
 
         @Volatile
-        var running = false
+        var instance: WakeWordService? = null
             private set
+
+        val running: Boolean get() = instance != null
 
         fun start(ctx: Context) {
             try {
@@ -59,17 +59,14 @@ class WakeWordService : Service() {
             if (running) ctx.startService(Intent(ctx, WakeWordService::class.java).setAction(ACTION_STOP))
         }
 
-        /** Tell the running service that a conversation started/ended so it frees/reclaims the mic. */
+        /** Direct in-process call (no Intent), so it also works while the app is in the background. */
         fun notifySession(ctx: Context, active: Boolean) {
-            if (!running) return
-            ctx.startService(
-                Intent(ctx, WakeWordService::class.java)
-                    .setAction(if (active) ACTION_SESSION_START else ACTION_SESSION_END),
-            )
+            val s = instance ?: return
+            s.main.post { s.setSessionActive(active) }
         }
     }
 
-    private val main = Handler(Looper.getMainLooper())
+    internal val main = Handler(Looper.getMainLooper())
     private var speech: SpeechService? = null
     private var loading = false
     private var userPaused = false
@@ -78,7 +75,7 @@ class WakeWordService : Service() {
     private var lastWake = 0L
 
     private val watchdog = Runnable {
-        // MainActivity never reported back (crash / killed): take the mic back.
+        // The conversation never reported back (crash / killed): take the mic back.
         sessionActive = false
         refresh()
     }
@@ -87,21 +84,14 @@ class WakeWordService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        running = true
+        instance = this
         createChannels()
+        NehaCore.init(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_TOGGLE_PAUSE -> userPaused = !userPaused
-            ACTION_SESSION_START -> {
-                sessionActive = true
-                main.removeCallbacks(watchdog)
-            }
-            ACTION_SESSION_END -> {
-                sessionActive = false
-                main.removeCallbacks(watchdog)
-            }
             ACTION_STOP -> {
                 stopSelf()
                 return START_NOT_STICKY
@@ -112,23 +102,33 @@ class WakeWordService : Service() {
             return START_NOT_STICKY
         }
         refresh()
+        OverlayManager.sync(this)
         return START_STICKY
     }
 
     override fun onDestroy() {
-        running = false
+        instance = null
         main.removeCallbacksAndMessages(null)
         stopListening()
+        OverlayManager.sync(this)
         super.onDestroy()
     }
 
     // ------------------------------------------------------------------ listening control
 
+    fun setSessionActive(active: Boolean) {
+        sessionActive = active
+        main.removeCallbacks(watchdog)
+        refresh()
+    }
+
     private fun refresh() {
-        val shouldListen = !userPaused && !sessionActive
+        val wakeEnabled = Prefs.load(this).wakeEnabled
+        val shouldListen = wakeEnabled && !userPaused && !sessionActive
         statusText = when {
-            userPaused -> "रुका हुआ है – फिर शुरू करने के लिए टैप करें"
             sessionActive -> "Neha बात कर रही है"
+            !wakeEnabled -> "Neha तैयार है (वेक-वर्ड बंद है)"
+            userPaused -> "रुका हुआ है – फिर शुरू करने के लिए टैप करें"
             else -> "\"नेहा\" बोलिए – मैं सुन रही हूँ"
         }
         if (shouldListen) startListening() else stopListening()
@@ -156,7 +156,8 @@ class WakeWordService : Service() {
                     promote()
                     return@post
                 }
-                if (userPaused || sessionActive || speech != null) return@post
+                val wake = Prefs.load(this).wakeEnabled
+                if (!wake || userPaused || sessionActive || speech != null) return@post
                 try {
                     val rec = Recognizer(m, 16000.0f, "[\"नेहा\", \"neha\", \"[unk]\"]")
                     val ss = SpeechService(rec, 16000.0f)
@@ -212,8 +213,33 @@ class WakeWordService : Service() {
         stopListening()
         statusText = "Neha जाग गई"
         promote()
+        wakeScreen()
 
-        @Suppress("DEPRECATION")
+        val canOverlay = Settings.canDrawOverlays(this)
+        if (canOverlay || NehaCore.appVisible()) {
+            // The floating Neha (or the open app) handles it: no need to launch any activity.
+            if (!NehaCore.begin()) {
+                sessionActive = false
+                refresh()
+                return
+            }
+        } else {
+            val launch = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(MainActivity.EXTRA_AUTO_LISTEN, true)
+            }
+            try {
+                startActivity(launch)
+            } catch (_: Exception) {
+            }
+            postAlertFallback(launch)
+        }
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, 120_000)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wakeScreen() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             pm.newWakeLock(
@@ -222,21 +248,9 @@ class WakeWordService : Service() {
             ).acquire(8_000)
         } catch (_: Exception) {
         }
-
-        val launch = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra(MainActivity.EXTRA_AUTO_LISTEN, true)
-        }
-        try {
-            startActivity(launch) // works in background when "Display over other apps" is granted
-        } catch (_: Exception) {
-        }
-        postAlertFallback(launch)
-        main.removeCallbacks(watchdog)
-        main.postDelayed(watchdog, 120_000)
     }
 
-    /** Full-screen-intent notification: the fallback path when the OS blocks a background activity start. */
+    /** Full-screen-intent notification: fallback when the OS blocks a background activity start. */
     private fun postAlertFallback(launch: Intent) {
         val pi = PendingIntent.getActivity(this, 7, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(this, CHANNEL_ALERT)
@@ -278,15 +292,15 @@ class WakeWordService : Service() {
             this, 2, Intent(this, WakeWordService::class.java).setAction(ACTION_TOGGLE_PAUSE),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, CHANNEL_WAKE)
+        val b = NotificationCompat.Builder(this, CHANNEL_WAKE)
             .setSmallIcon(R.drawable.ic_mic)
             .setContentTitle("Neha")
             .setContentText(statusText.ifEmpty { "शुरू हो रही है…" })
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
-            .addAction(0, if (userPaused) "▶ सुनना शुरू करें" else "⏸ सुनना रोकें", toggle)
-            .build()
+        if (Prefs.load(this).wakeEnabled) b.addAction(0, if (userPaused) "▶ सुनना शुरू करें" else "⏸ सुनना रोकें", toggle)
+        return b.build()
     }
 
     /** Returns false if Android refused to let us run as a microphone foreground service. */
