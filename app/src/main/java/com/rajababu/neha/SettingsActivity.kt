@@ -60,6 +60,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnYaw: Button
     private lateinit var swWake: Switch
     private lateinit var swOverlay: Switch
+    private lateinit var swAutoUpdate: Switch
+    private lateinit var etUpdateUrl: EditText
     private lateinit var etCallName: EditText
     private lateinit var swBatLow: Switch
     private lateinit var swBat50: Switch
@@ -319,6 +321,36 @@ class SettingsActivity : AppCompatActivity() {
         }
         m3.addView(swFps)
 
+        // ---- app update
+        val up = card(
+            col, "ऐप अपडेट", R.drawable.ic_person,
+            "अभी का वर्जन: ${UpdateChecker.currentVersion(this)}। वेबसाइट पर नया वर्जन आते ही ऐप में पूरी स्क्रीन पर अपडेट दिखेगा।",
+        )
+        etUpdateUrl = iconField(up, R.drawable.ic_person, "अपडेट वेबसाइट / Update Check API URL", s.updateUrl)
+        swAutoUpdate = Switch(this).apply {
+            text = "ऐप खोलते ही अपने आप अपडेट जाँचो"
+            setTextColor(Color.WHITE)
+            isChecked = s.autoUpdate
+            setPadding(0, dp(10), 0, 0)
+        }
+        up.addView(swAutoUpdate)
+        addButton(
+            up,
+            glassButton("अभी अपडेट जाँचें") {
+                readFields(silent = true)
+                Prefs.save(this, s)
+                Toast.makeText(this, "जाँच रही हूँ…", Toast.LENGTH_SHORT).show()
+                UpdateChecker.check(this) { info ->
+                    val msg = when {
+                        info == null -> "वेबसाइट से जवाब नहीं मिला। इंटरनेट या लिंक जाँचें।"
+                        UpdateChecker.isNewer(info.version, UpdateChecker.currentVersion(this)) -> "नया वर्जन ${info.version} उपलब्ध है! ऐप का पहला पन्ना खोलिए।"
+                        else -> "आप लेटेस्ट वर्जन पर हैं (${UpdateChecker.currentVersion(this)})।"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            },
+        )
+
         // ---- floating Neha
         val ov = card(
             col, "तैरती Neha (दूसरे ऐप्स के ऊपर)", R.drawable.ic_person,
@@ -553,6 +585,8 @@ class SettingsActivity : AppCompatActivity() {
         s.fps = if (swFps.isChecked) 60 else 30
         s.wakeEnabled = swWake.isChecked
         s.callName = etCallName.text.toString().trim()
+        s.updateUrl = etUpdateUrl.text.toString().trim().ifBlank { UpdateChecker.DEFAULT_URL }
+        s.autoUpdate = swAutoUpdate.isChecked
         s.batLow = swBatLow.isChecked
         s.bat50 = swBat50.isChecked
         s.bat100 = swBat100.isChecked

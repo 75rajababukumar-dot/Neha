@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import android.widget.FrameLayout
@@ -42,6 +43,9 @@ class MainActivity : AppCompatActivity(), UiSink {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var micBtn: ImageButton
     private lateinit var status: TextView
+    private lateinit var badge: TextView
+    private lateinit var aboutBox: LinearLayout
+    private var updateInfo: UpdateChecker.Info? = null
     private var pendingAutoListen = false
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -61,6 +65,7 @@ class MainActivity : AppCompatActivity(), UiSink {
         requestAllPermissions()
         handleIntent(intent)
         main.postDelayed({ showLastCrash(); askOverlayPermissionOnce() }, 1200)
+        checkUpdate()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -183,7 +188,97 @@ class MainActivity : AppCompatActivity(), UiSink {
             startActivity(Intent(this, SettingsActivity::class.java))
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
-        setContentView(root)
+        badge = pill("🔔 नया अपडेट उपलब्ध — टैप करें", 0xFFFF2D55.toInt()) { showUpdate() }
+        badge.visibility = View.GONE
+        root.addView(badge, 0, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        aboutBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(0x22FFFFFF); setStroke(dp(1), 0x33FFFFFF) }
+        }
+        root.addView(aboutBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28); bottomMargin = dp(24) })
+        fillAbout()
+
+        setContentView(android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(0xFF0B0620.toInt())
+            addView(root)
+        })
+    }
+
+    private fun fillAbout() {
+        aboutBox.removeAllViews()
+        val st = Prefs.load(this)
+        fun line(t: String, size: Float, color: Int) = TextView(this).apply { text = t; textSize = size; setTextColor(color); gravity = Gravity.CENTER }
+        aboutBox.addView(line("इस ऐप के बारे में", 13f, 0x99FFFFFF.toInt()))
+        aboutBox.addView(line("Neha — आपकी अपनी AI साथी", 17f, Color.WHITE).apply { setPadding(0, dp(6), 0, 0) })
+        aboutBox.addView(line("बनाने वाले: Raja Babu Kumar", 14f, 0xFFFFC46B.toInt()).apply { setPadding(0, dp(6), 0, 0) })
+        aboutBox.addView(line("वर्जन ${UpdateChecker.currentVersion(this)}", 12f, 0x99FFFFFF.toInt()).apply { setPadding(0, dp(2), 0, dp(8)) })
+        fun link(label: String, url: String, color: Int) {
+            if (url.isBlank()) return
+            aboutBox.addView(pill(label, color) { openLink(url) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+        link("📷 Instagram पर फ़ॉलो करें", st.instagram, 0xFFC13584.toInt())
+        link("▶ YouTube चैनल", st.youtube, 0xFFD32F2F.toInt())
+        link("🌐 वेबसाइट", st.siteUrl.ifBlank { UpdateChecker.DEFAULT_URL }, 0xFF2F7BFF.toInt())
+    }
+
+    private fun openLink(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            Toast.makeText(this, "लिंक नहीं खुल पाया", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ------------------------------------------------------------------ updates
+
+    private fun checkUpdate() {
+        if (!Prefs.load(this).autoUpdate) return
+        UpdateChecker.check(this) { info ->
+            if (isFinishing || isDestroyed) return@check
+            fillAbout() // Instagram / YouTube links come from the website, so they follow any change there
+            if (info != null && UpdateChecker.isNewer(info.version, UpdateChecker.currentVersion(this))) {
+                updateInfo = info
+                badge.visibility = View.VISIBLE
+                showUpdate()
+            }
+        }
+    }
+
+    private fun showUpdate() {
+        val info = updateInfo ?: return
+        val d = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF1A4BFF.toInt(), 0xFF6A12E0.toInt(), 0xFFFF10B0.toInt()),
+            )
+        }
+        col.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(120), dp(120)))
+        col.addView(TextView(this).apply {
+            text = "नया अपडेट आ गया!"
+            setTextColor(Color.WHITE); textSize = 26f; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18) })
+        col.addView(TextView(this).apply {
+            text = "वर्जन ${info.version}   (आपके पास ${UpdateChecker.currentVersion(this@MainActivity)})"
+            setTextColor(0xFFFFE9A8.toInt()); textSize = 16f; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+        if (info.notes.isNotBlank()) col.addView(TextView(this).apply {
+            text = info.notes
+            setTextColor(0xEEFFFFFF.toInt()); textSize = 14f; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        col.addView(pill("⬇ अभी अपडेट करें", 0xFF00B894.toInt()) {
+            d.dismiss()
+            openLink(info.apkUrl.ifBlank { Prefs.load(this).siteUrl.ifBlank { UpdateChecker.DEFAULT_URL } })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(30) })
+        col.addView(pill("बाद में", 0x33FFFFFF) { d.dismiss() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        d.setContentView(col)
+        d.show()
     }
 
     // ------------------------------------------------------------------ permissions

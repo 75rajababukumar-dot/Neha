@@ -27,6 +27,11 @@ data class NehaSettings(
     var useGoogleStt: Boolean = false,
     var directLive: Boolean = true,
     var callName: String = "",
+    var updateUrl: String = UpdateChecker.DEFAULT_URL,
+    var autoUpdate: Boolean = true,
+    var instagram: String = "",
+    var youtube: String = "",
+    var siteUrl: String = "",
     var batLow: Boolean = true,
     var bat50: Boolean = true,
     var bat100: Boolean = true,
@@ -103,6 +108,11 @@ object Prefs {
             useGoogleStt = p.getBoolean("use_google_stt", false),
             directLive = p.getBoolean("direct_live", true),
             callName = p.getString("call_name", "") ?: "",
+            updateUrl = p.getString("update_url", UpdateChecker.DEFAULT_URL) ?: UpdateChecker.DEFAULT_URL,
+            autoUpdate = p.getBoolean("auto_update", true),
+            instagram = p.getString("instagram", "") ?: "",
+            youtube = p.getString("youtube", "") ?: "",
+            siteUrl = p.getString("site_url", "") ?: "",
             batLow = p.getBoolean("bat_low", true),
             bat50 = p.getBoolean("bat_50", true),
             bat100 = p.getBoolean("bat_100", true),
@@ -131,6 +141,11 @@ object Prefs {
             .putBoolean("use_google_stt", s.useGoogleStt)
             .putBoolean("direct_live", s.directLive)
             .putString("call_name", s.callName)
+            .putString("update_url", s.updateUrl)
+            .putBoolean("auto_update", s.autoUpdate)
+            .putString("instagram", s.instagram)
+            .putString("youtube", s.youtube)
+            .putString("site_url", s.siteUrl)
             .putBoolean("bat_low", s.batLow)
             .putBoolean("bat_50", s.bat50)
             .putBoolean("bat_100", s.bat100)
