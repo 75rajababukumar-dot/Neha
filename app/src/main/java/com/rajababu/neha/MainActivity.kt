@@ -43,9 +43,9 @@ class MainActivity : AppCompatActivity(), UiSink {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var micBtn: ImageButton
     private lateinit var status: TextView
-    private lateinit var badge: TextView
     private lateinit var aboutBox: LinearLayout
     private var updateInfo: UpdateChecker.Info? = null
+    private var updateDialog: android.app.Dialog? = null
     private var pendingAutoListen = false
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -65,7 +65,6 @@ class MainActivity : AppCompatActivity(), UiSink {
         requestAllPermissions()
         handleIntent(intent)
         main.postDelayed({ showLastCrash(); askOverlayPermissionOnce() }, 1200)
-        checkUpdate()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -84,6 +83,7 @@ class MainActivity : AppCompatActivity(), UiSink {
         super.onResume()
         ensureService()
         status.text = defaultStatus()
+        if (updateInfo != null) showUpdate() else checkUpdate()
     }
 
     override fun onStop() {
@@ -93,6 +93,7 @@ class MainActivity : AppCompatActivity(), UiSink {
     }
 
     override fun onDestroy() {
+        try { updateDialog?.dismiss() } catch (_: Exception) {}
         main.removeCallbacksAndMessages(null)
         NehaCore.removeSink(this)
         super.onDestroy()
@@ -188,10 +189,6 @@ class MainActivity : AppCompatActivity(), UiSink {
             startActivity(Intent(this, SettingsActivity::class.java))
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
-        badge = pill("🔔 नया अपडेट उपलब्ध — टैप करें", 0xFFFF2D55.toInt()) { showUpdate() }
-        badge.visibility = View.GONE
-        root.addView(badge, 0, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-
         aboutBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -235,13 +232,11 @@ class MainActivity : AppCompatActivity(), UiSink {
     // ------------------------------------------------------------------ updates
 
     private fun checkUpdate() {
-        if (!Prefs.load(this).autoUpdate) return
         UpdateChecker.check(this) { info ->
             if (isFinishing || isDestroyed) return@check
             fillAbout() // Instagram / YouTube links come from the website, so they follow any change there
             if (info != null && UpdateChecker.isNewer(info.version, UpdateChecker.currentVersion(this))) {
                 updateInfo = info
-                badge.visibility = View.VISIBLE
                 showUpdate()
             }
         }
@@ -249,6 +244,7 @@ class MainActivity : AppCompatActivity(), UiSink {
 
     private fun showUpdate() {
         val info = updateInfo ?: return
+        if (updateDialog?.isShowing == true) return
         val d = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -273,11 +269,12 @@ class MainActivity : AppCompatActivity(), UiSink {
             setTextColor(0xEEFFFFFF.toInt()); textSize = 14f; gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
         col.addView(pill("⬇ अभी अपडेट करें", 0xFF00B894.toInt()) {
-            d.dismiss()
             openLink(info.apkUrl.ifBlank { Prefs.load(this).siteUrl.ifBlank { UpdateChecker.DEFAULT_URL } })
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(30) })
-        col.addView(pill("बाद में", 0x33FFFFFF) { d.dismiss() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        d.setCancelable(false) // mandatory update: no close button, back key does nothing
+        d.setCanceledOnTouchOutside(false)
         d.setContentView(col)
+        updateDialog = d
         d.show()
     }
 

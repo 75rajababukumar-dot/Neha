@@ -61,7 +61,7 @@ object UpdateChecker {
         val app = ctx.applicationContext
         Thread({
             val info = try {
-                fetch(Prefs.load(app).updateUrl.ifBlank { DEFAULT_URL })
+                fetch(DEFAULT_URL)
             } catch (e: Throwable) {
                 null
             }

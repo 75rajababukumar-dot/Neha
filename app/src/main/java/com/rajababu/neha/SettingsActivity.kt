@@ -60,8 +60,6 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnYaw: Button
     private lateinit var swWake: Switch
     private lateinit var swOverlay: Switch
-    private lateinit var swAutoUpdate: Switch
-    private lateinit var etUpdateUrl: EditText
     private lateinit var etCallName: EditText
     private lateinit var swBatLow: Switch
     private lateinit var swBat50: Switch
@@ -324,16 +322,8 @@ class SettingsActivity : AppCompatActivity() {
         // ---- app update
         val up = card(
             col, "ऐप अपडेट", R.drawable.ic_person,
-            "अभी का वर्जन: ${UpdateChecker.currentVersion(this)}। वेबसाइट पर नया वर्जन आते ही ऐप में पूरी स्क्रीन पर अपडेट दिखेगा।",
+            "अभी का वर्जन: ${UpdateChecker.currentVersion(this)}। नया वर्जन आते ही अपडेट करना ज़रूरी होगा।",
         )
-        etUpdateUrl = iconField(up, R.drawable.ic_person, "अपडेट वेबसाइट / Update Check API URL", s.updateUrl)
-        swAutoUpdate = Switch(this).apply {
-            text = "ऐप खोलते ही अपने आप अपडेट जाँचो"
-            setTextColor(Color.WHITE)
-            isChecked = s.autoUpdate
-            setPadding(0, dp(10), 0, 0)
-        }
-        up.addView(swAutoUpdate)
         addButton(
             up,
             glassButton("अभी अपडेट जाँचें") {
@@ -585,8 +575,6 @@ class SettingsActivity : AppCompatActivity() {
         s.fps = if (swFps.isChecked) 60 else 30
         s.wakeEnabled = swWake.isChecked
         s.callName = etCallName.text.toString().trim()
-        s.updateUrl = etUpdateUrl.text.toString().trim().ifBlank { UpdateChecker.DEFAULT_URL }
-        s.autoUpdate = swAutoUpdate.isChecked
         s.batLow = swBatLow.isChecked
         s.bat50 = swBat50.isChecked
         s.bat100 = swBat100.isChecked
